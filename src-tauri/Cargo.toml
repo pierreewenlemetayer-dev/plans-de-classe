@@ -1,0 +1,10 @@
+[package]
+name = "plans-de-classe"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+rusqlite = { version = "0.32", features = ["bundled"] }

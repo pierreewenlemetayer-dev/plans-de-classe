@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+*.sqlite3
+*.sqlite3-*
+*.plcbackup
+.env
+.DS_Store
