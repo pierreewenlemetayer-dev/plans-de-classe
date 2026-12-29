@@ -4,6 +4,8 @@ mod storage;
 mod classes;
 mod grouping;
 mod backups;
+mod lifecycle;
+use fs2::FileExt;
 use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
 
@@ -13,6 +15,7 @@ use tauri::{Manager, State};
 
 struct Db {
     connection: Mutex<Connection>,
+    _instance_lock: std::fs::File,
     backup_dir: PathBuf,
     app_dir: PathBuf,
     pending_restore: Mutex<Option<(u64,backups::Prepared)>>,
@@ -125,6 +128,29 @@ fn delete_relation(db:State<'_,Db>,class_id:i64,first:i64,second:i64,kind:String
 }
 
 
+#[tauri::command]
+fn transfer_student(db:State<'_,Db>,id:i64,target:i64)->Result<Mutation<()>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    lifecycle::transfer_student(&mut conn,id,target).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+
+fn delete_permanently(db:&Db,target:lifecycle::DeleteTarget)->Result<Mutation<usize>,String>{
+    let mut pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
+    *pending=None;
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let result=lifecycle::permanently_delete(&mut conn,&db.backup_dir,target).map_err(|e|e.to_string())?;
+    Ok(Mutation{value:result.removed_backups,warning:result.warning})
+}
+#[tauri::command]
+fn permanently_delete_student(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
+    delete_permanently(&db,lifecycle::DeleteTarget::Student(id))
+}
+#[tauri::command]
+fn permanently_delete_class(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
+    delete_permanently(&db,lifecycle::DeleteTarget::Class(id))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 struct RestorePreview {
@@ -140,10 +166,12 @@ struct RestoreResult {
 }
 
 fn stage_backup(db:&Db,path:&std::path::Path)->Result<RestorePreview,String>{
+    let mut pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
+    *pending=None;
     let ready=backups::prepare(path).map_err(|e|e.to_string())?;
     let ticket=db.next_ticket.fetch_add(1,Ordering::Relaxed);
     let preview=ready.preview.clone();
-    *db.pending_restore.lock().map_err(|e|e.to_string())?=Some((ticket,ready));
+    *pending=Some((ticket,ready));
     Ok(RestorePreview{ticket,preview})
 }
 
@@ -206,13 +234,15 @@ fn main() {
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            let lock=std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("app.lock"))?;
+            FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Plans de classe est déjà ouvert ou ses données sont verrouillées."))?;
             let backup_dir = dir.join("sauvegardes");
             let mut conn = Connection::open(dir.join("plans-de-classe.sqlite3"))?;
             storage::initialize(&mut conn, &backup_dir)?;
-            app.manage(Db { connection: Mutex::new(conn), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
+            app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

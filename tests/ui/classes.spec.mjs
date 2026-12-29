@@ -18,6 +18,21 @@ test.beforeEach(async({page})=>{
       if(cmd==='rename_class'){classes.find(c=>c.id===a.id).name=a.name;return result(null);}
       if(cmd==='add_students'){a.names.forEach(n=>roster.push({...n,id:nextId++,classId:a.classId,sex:'unknown',placement:'free',talk:'ordinary',solo:'free',active:true}));return result(null);}
       if(cmd==='update_student'){const s=roster.find(x=>x.id===a.id);s[a.field]=a.field==='active'?a.value==='1':a.value;return result(clone(s));}
+      if(cmd==='transfer_student'){
+        const s=roster.find(x=>x.id===a.id);s.classId=a.target;
+        groups.forEach(g=>g.memberIds=g.memberIds.filter(id=>id!==a.id));
+        relations=relations.filter(r=>r.studentA!==a.id&&r.studentB!==a.id);return result(null);
+      }
+      if(cmd==='permanently_delete_student'||cmd==='permanently_delete_class'){
+        const isClass=cmd==='permanently_delete_class';
+        const ids=roster.filter(s=>isClass?s.classId===a.id:s.id===a.id).map(s=>s.id);
+        roster=roster.filter(s=>!ids.includes(s.id));
+        groups=groups.filter(g=>!isClass||g.classId!==a.id);
+        groups.forEach(g=>g.memberIds=g.memberIds.filter(id=>!ids.includes(id)));
+        relations=relations.filter(r=>!ids.includes(r.studentA)&&!ids.includes(r.studentB));
+        if(isClass)classes=classes.filter(c=>c.id!==a.id);
+        return result(3);
+      }
       if(cmd==='save_group'){
         const id=a.groupId??nextId++;
         const row={id,classId:a.classId,name:a.name,memberIds:[...a.memberIds]};
@@ -141,4 +156,69 @@ test('retirer puis réintégrer un membre et quitter sans perdre les fiches',asy
   await page.getByRole('button',{name:/^Groupes \(/}).click();
   await expect(page.getByText('Groupe renommé',{exact:true})).toBeVisible();
   await expect(page.getByText('1 élève actif')).toBeVisible();
+});
+
+test('transfert et suppression définitive : confirmation, erreur et conservation des autres fiches',async({page})=>{
+  const errors=[];page.on('pageerror',err=>errors.push(err.message));
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto('/');
+  await page.getByRole('button',{name:'Mes classes',exact:true}).click();
+  await page.getByRole('button',{name:'Créer une classe',exact:true}).click();
+  await page.getByLabel('Nom de la classe').fill('Classe A');
+  await page.getByRole('button',{name:'Créer',exact:true}).click();
+  await page.getByRole('button',{name:'Importer une liste'}).click();
+  await page.getByLabel('Liste à importer').fill('FICTIF;Alex\nEXEMPLE;Camille');
+  await page.getByRole('button',{name:'Prévisualiser'}).click();
+  await page.getByRole('button',{name:'Ajouter les 2 élèves'}).click();
+  await expect(page.locator('.roster tbody tr')).toHaveCount(2);
+  await page.getByLabel('Placement de Alex FICTIF',{exact:true}).selectOption('first_required');
+  await page.getByRole('button',{name:/^Groupes \(/}).click();
+  await page.getByRole('button',{name:'+ Nouveau groupe'}).click();
+  await page.getByLabel('Nom du groupe').fill('Groupe A');
+  await page.getByRole('button',{name:'Tous les actifs'}).click();
+  await page.getByRole('button',{name:'Enregistrer le groupe'}).click();
+  await expect(page.getByText('2 élèves actifs')).toBeVisible();
+  await page.getByRole('button',{name:'Élèves',exact:true}).click();
+  await page.getByRole('button',{name:'Ouvrir la fiche de Alex FICTIF'}).click();
+  await page.getByLabel('Autre élève',{exact:true}).selectOption({label:'Camille EXEMPLE'});
+  await page.getByRole('button',{name:'Ajouter la relation'}).click();
+  await expect(page.getByLabel('Relations de Alex FICTIF')).toHaveText('1');
+  await page.getByRole('button',{name:'+ Nouvelle'}).click();
+  await page.getByLabel('Nom de la classe').fill('Classe B');
+  await page.getByRole('button',{name:'Créer',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Classe B'})).toBeVisible();
+  await page.getByRole('button',{name:/Classe A/}).click();
+  await page.getByRole('button',{name:'Ouvrir la fiche de Alex FICTIF'}).click();
+  await page.getByRole('button',{name:'Transférer vers une autre classe'}).click();
+  await expect(page.getByRole('button',{name:'Confirmer le transfert'})).toBeDisabled();
+  await page.getByLabel('Classe de destination').selectOption({label:'Classe B'});
+  await page.getByRole('button',{name:'Confirmer le transfert'}).click();
+  await expect(page.getByText('Élève transféré vers « Classe B ».')).toBeVisible();
+  await expect(page.getByLabel('Relations de Camille EXEMPLE')).toHaveText('0');
+  await page.getByRole('button',{name:/^Groupes \(/}).click();
+  await expect(page.getByText('1 élève actif')).toBeVisible();
+  await page.getByRole('button',{name:/Classe B/}).click();
+  await expect(page.getByLabel('Placement de Alex FICTIF',{exact:true})).toHaveValue('first_required');
+  await page.getByRole('button',{name:'Ouvrir la fiche de Alex FICTIF'}).click();
+  await page.getByRole('button',{name:'Supprimer l’élève',exact:true}).click();
+  const confirm=page.getByRole('button',{name:'Supprimer définitivement l’élève',exact:true});
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel('Je comprends que cette suppression est irréversible.').check();
+  await page.evaluate(()=>window.__pdcFailNext='permanently_delete_student');
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText('Échec simulé');
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel('Je comprends que cette suppression est irréversible.').check();
+  await confirm.click();
+  await expect(page.getByText('Élève supprimé définitivement.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Ouvrir la fiche de Alex FICTIF'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Supprimer la classe',exact:true}).click();
+  const deleteClass=page.getByRole('button',{name:'Supprimer définitivement la classe'});
+  await expect(deleteClass).toBeDisabled();
+  await page.getByLabel('Je comprends que cette suppression est irréversible.').check();
+  await deleteClass.click();
+  await expect(page.getByText('Classe supprimée définitivement.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Classe A'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Ouvrir la fiche de Camille EXEMPLE'})).toBeVisible();
+  expect(errors).toEqual([]);
 });

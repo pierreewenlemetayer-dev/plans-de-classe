@@ -51,6 +51,38 @@ fn backup_kind(name:&str)->Option<&'static str>{
     None
 }
 
+// Includes SQLite sidecars and temporary snapshots left after an interrupted write.
+fn managed_file(name:&str)->bool{
+    let name=["-journal","-wal","-shm"].iter().find_map(|suffix|name.strip_suffix(*suffix)).unwrap_or(name);
+    if backup_kind(name).is_some(){return true;}
+    if name.starts_with(".pdc-")&&name.ends_with(".tmp"){return true;}
+    if let Some((base,pid))=name.strip_suffix(".tmp").and_then(|n|n.rsplit_once('.')){
+        return pid.parse::<u32>().is_ok()&&backup_kind(base).is_some();
+    }
+    false
+}
+
+pub fn purge_managed(dir:&Path)->StorageResult<usize>{
+    let entries=match fs::read_dir(dir){
+        Ok(entries)=>entries,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(0),
+        Err(e)=>return Err(e.into()),
+    };
+    let mut paths=Vec::new();
+    for entry in entries{
+        let entry=entry?;
+        if managed_file(&entry.file_name().to_string_lossy()){
+            let kind=entry.file_type()?;
+            if !kind.is_file()&&!kind.is_symlink(){return Err("Une sauvegarde gérée n'est pas un fichier.".into());}
+            paths.push(entry.path());
+        }
+    }
+    for path in &paths{fs::remove_file(path)?;}
+    #[cfg(unix)]
+    {fs::File::open(dir)?.sync_all()?;}
+    Ok(paths.len())
+}
+
 pub fn list_managed(dir:&Path)->StorageResult<Vec<BackupInfo>>{
     if !dir.exists(){return Ok(vec![]);}
     let mut entries=Vec::new();

@@ -27,6 +27,10 @@
   let pending = $state(0);
   let loading = $state(true);
   let message = $state('');
+  let notice = $state('');
+  let lifecycle = $state<'transfer'|'deleteStudent'|'deleteClass'|null>(null);
+  let transferDestination = $state<number|null>(null);
+  let acknowledged = $state(false);
   let creating = $state(false);
   let className = $state('');
   let renaming = $state(false);
@@ -84,14 +88,14 @@
     if(hasDraft()) {
       if(!window.confirm('Abandonner la saisie non validée ?')) return;
     }
-    classId=id; roster=[]; groups=[];relations=[];resetClassView(); loading=true; message=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; preview=[]; paste=''; firstName=''; lastName='';
+    classId=id; roster=[]; groups=[];relations=[];resetClassView(); loading=true; message=''; notice=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; preview=[]; paste=''; firstName=''; lastName='';
     try {await refreshRoster(id);}
     catch(e){message=errorText(e);}
     finally{loading=false;}
   }
   let chain=Promise.resolve();
   function save<T>(operation:()=>Promise<Mutation<T>>, apply:(value:T)=>void|Promise<void>, failed?:()=>void) {
-    pending++;message='';report('Enregistrement en cours…',false);
+    pending++;message='';notice='';report('Enregistrement en cours…',false);
     chain=chain.then(async()=>{
       try {
         const result=await operation();
@@ -152,16 +156,17 @@
   }
   function changeSort(field:Sort) {if(sort===field)descending=!descending;else{sort=field;descending=false;}}
   function hasDraft() {
-    return groupDraft || relationPeer!==null || (adding&&(firstName.trim()||lastName.trim())) || (importing&&(paste.trim()||preview.length));
+    return lifecycle!==null || groupDraft || relationPeer!==null || (adding&&(firstName.trim()||lastName.trim())) || (importing&&(paste.trim()||preview.length));
   }
   function resetClassView(){
+    cancelLifecycle();
     view='students';groupFilter=null;groupDraft=false;groupId=null;groupName='';memberIds=[];profileId=null;relationPeer=null;
   }
   function switchView(next:'students'|'groups') {
     if(view===next||pending)return;
     if(hasDraft()&&!window.confirm('Abandonner la saisie non validée ?'))return;
     adding=false;importing=false;paste='';preview=[];lastName='';firstName='';groupDraft=false;profileId=null;relationPeer=null;
-    view=next;
+    cancelLifecycle();view=next;
   }
   function openGroup(g?:Group) {
     if(groupDraft&&!window.confirm('Abandonner les modifications du groupe ?'))return;
@@ -181,13 +186,14 @@
     save(()=>invoke<Mutation<null>>('delete_group',{classId:id,id:g.id}),async()=>{if(groupFilter===g.id)groupFilter=null;if(groupId===g.id)groupDraft=false;await refreshRoster(id);});
   }
   async function openProfile(id:number){
-    if(profileId===id)return;
-    if(relationPeer!==null&&!window.confirm('Abandonner la relation non validée ?'))return;
-    profileId=id;relationPeer=null;relationKind='avoid_pair';relationStrength='preferred';await tick();profileHeading?.focus();
+    if(profileId===id||pending)return;
+    if((relationPeer!==null||lifecycle!==null)&&!window.confirm('Abandonner la saisie non validée ?'))return;
+    cancelLifecycle();profileId=id;relationPeer=null;relationKind='avoid_pair';relationStrength='preferred';await tick();profileHeading?.focus();
   }
   function closeProfile(){
-    if(relationPeer!==null&&!window.confirm('Abandonner la relation non validée ?'))return;
-    profileId=null;relationPeer=null;
+    if(pending)return;
+    if((relationPeer!==null||lifecycle!==null)&&!window.confirm('Abandonner la saisie non validée ?'))return;
+    cancelLifecycle();profileId=null;relationPeer=null;
   }
   function setRelation(first:number,second:number,kind:RelationKind,strength:Strength,clearDraft=false){
     if(classId===null||pending)return;
@@ -207,7 +213,42 @@
   function activeGroupCount(g:Group){return roster.filter(s=>g.memberIds.includes(s.id)&&s.active).length;}
   function showGroup(g:Group){
     if(groupDraft&&!window.confirm('Abandonner les modifications du groupe ?'))return;
-    groupDraft=false;groupFilter=g.id;view='students';search='';profileId=null;showRetired=false;
+    cancelLifecycle();groupDraft=false;groupFilter=g.id;view='students';search='';profileId=null;showRetired=false;
+  }
+  function cancelLifecycle(){
+    lifecycle=null;transferDestination=null;acknowledged=false;
+  }
+  function beginLifecycle(action:'transfer'|'deleteStudent'|'deleteClass'){
+    if(pending)return;
+    if(hasDraft()&&!window.confirm('Abandonner la saisie non validée ?'))return;
+    cancelLifecycle();
+    groupDraft=false;relationPeer=null;adding=false;importing=false;paste='';preview=[];lastName='';firstName='';
+    renaming=false;creating=false;
+    lifecycle=action;
+  }
+  function commitTransfer(){
+    if(lifecycle!=='transfer'||profileId===null||classId===null||transferDestination===null||pending)return;
+    const id=profileId,source=classId,target=transferDestination;
+    const name=classes.find(c=>c.id===target)?.name??'la nouvelle classe';
+    save(()=>invoke<Mutation<null>>('transfer_student',{id,target}),async()=>{
+      cancelLifecycle();profileId=null;relationPeer=null;groupFilter=null;
+      await refreshRoster(source);await refreshClasses();notice='Élève transféré vers « '+name+' ».';
+    });
+  }
+  function commitDeletion(){
+    if(!acknowledged||pending||classId===null)return;
+    if(lifecycle!=='deleteStudent'&&lifecycle!=='deleteClass')return;
+    const isClass=lifecycle==='deleteClass',source=classId;
+    const id=isClass?source:profileId;if(id===null)return;
+    save(()=>invoke<Mutation<number>>(isClass?'permanently_delete_class':'permanently_delete_student',{id}),async()=>{
+      cancelLifecycle();profileId=null;relationPeer=null;groupFilter=null;
+      if(isClass){
+        resetClassView();roster=[];groups=[];relations=[];search='';showRetired=false;
+        await refreshClasses();classId=classes[0]?.id??null;
+        if(classId!==null)await refreshRoster(classId);
+      }else{await refreshRoster(source);await refreshClasses();}
+      notice=(isClass?'Classe supprimée':'Élève supprimé')+' définitivement.';
+    },()=>{acknowledged=false;});
   }
   let sortedRoster = $derived([...roster].sort((a,b)=>collator.compare(a.lastName,b.lastName)||collator.compare(a.firstName,b.firstName)||a.id-b.id));
   const relationKinds = Object.keys(relationLabels) as RelationKind[];
@@ -237,14 +278,24 @@
   </aside>
   <section class="content" aria-label="Liste des élèves">
     {#if message}<p class="feedback" role="alert">{message}</p>{/if}
+    {#if notice}<p class="notice">{notice}</p>{/if}
     {#if loading}<p class="muted">Chargement…</p>
     {:else if !selected}
       <div class="empty"><h2>Crée ta première classe</h2><p>Ajoute ensuite les élèves et leurs caractéristiques de placement.</p><button class="primary" onclick={()=>{creating=true;className='';}}>Créer une classe</button></div>
     {:else}
       <div class="title-row">
         <div><h2>{selected.name}</h2><p class="muted small">{selected.activeCount} élève{selected.activeCount===1?'':'s'}</p></div>
-        <button class="compact" disabled={pending>0} onclick={()=>{renaming=!renaming;creating=false;className=selected?.name??'';}}>Renommer</button>
+        <div class="actions"><button class="compact" disabled={pending>0} onclick={()=>{renaming=!renaming;creating=false;className=selected?.name??'';}}>Renommer</button><button class="compact danger" disabled={pending>0} onclick={()=>beginLifecycle('deleteClass')}>Supprimer la classe</button></div>
       </div>
+      {#if lifecycle==='deleteClass'}
+        <section class="confirm-panel" aria-label="Confirmation de suppression de la classe">
+          <h3>Supprimer définitivement « {selected.name} » ?</h3>
+          <p>Les {roster.length} fiches d’élèves (y compris les élèves retirés), les groupes et les relations de cette classe seront effacés.</p>
+          <p>Par précaution, toutes les anciennes sauvegardes internes, même celles des autres classes, seront supprimées et remplacées par une nouvelle copie. Les fichiers exportés et sauvegardes du système ne sont pas modifiés.</p>
+          <label class="member"><input type="checkbox" bind:checked={acknowledged} disabled={pending>0}/> Je comprends que cette suppression est irréversible.</label>
+          <div class="actions"><button class="danger-fill" disabled={!acknowledged||pending>0} onclick={commitDeletion}>Supprimer définitivement la classe</button><button disabled={pending>0} onclick={cancelLifecycle}>Annuler</button></div>
+        </section>
+      {/if}
       {#if renaming}
         <form class="inline-form" onsubmit={createOrRename}><label for="rename-class">Nouveau nom</label><input id="rename-class" required maxlength="200" bind:value={className}/><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Valider</button><button type="button" class="compact" onclick={()=>renaming=false}>Annuler</button></form>
       {/if}
@@ -331,6 +382,26 @@
             <label class="field">Priorité<select aria-label="Priorité" bind:value={relationStrength}>{#each strengths as st}<option value={st}>{strengthLabels[st]}</option>{/each}</select></label>
             <button type="submit" class="primary compact" disabled={pending>0||relationPeer===null}>{existingRelation?'Mettre à jour la relation':'Ajouter la relation'}</button>
           </form>
+          <div class="actions lifecycle-actions">
+            <button class="compact" disabled={pending>0||classes.length<2} onclick={()=>beginLifecycle('transfer')}>Transférer vers une autre classe</button>
+            <button class="compact danger" disabled={pending>0} onclick={()=>beginLifecycle('deleteStudent')}>Supprimer l’élève</button>
+          </div>
+          {#if lifecycle==='transfer'}
+            <section class="confirm-panel" aria-label="Transfert d’élève">
+              <h3>Transférer {studentLabel(profile,roster)}</h3>
+              <p>La fiche, ses caractéristiques et son statut seront conservés. Les groupes et les relations avec les élèves de la classe actuelle ne seront pas transférés.</p>
+              <label class="field">Classe de destination<select bind:value={transferDestination} disabled={pending>0}><option value={null}>Choisir…</option>{#each classes.filter(c=>c.id!==classId) as c}<option value={c.id}>{c.name}</option>{/each}</select></label>
+              <div class="actions"><button class="primary" disabled={transferDestination===null||pending>0} onclick={commitTransfer}>Confirmer le transfert</button><button disabled={pending>0} onclick={cancelLifecycle}>Annuler</button></div>
+            </section>
+          {:else if lifecycle==='deleteStudent'}
+            <section class="confirm-panel" aria-label="Confirmation de suppression de l’élève">
+              <h3>Supprimer définitivement {studentLabel(profile,roster)} ?</h3>
+              <p>Sa fiche, son appartenance aux groupes et ses relations seront effacées. Pour le retirer temporairement, utilise plutôt « Retirer » dans le tableau.</p>
+              <p>Toutes les anciennes sauvegardes internes seront supprimées et remplacées par une nouvelle copie. Les fichiers exportés et sauvegardes du système ne sont pas modifiés.</p>
+              <label class="member"><input type="checkbox" bind:checked={acknowledged} disabled={pending>0}/> Je comprends que cette suppression est irréversible.</label>
+              <div class="actions"><button class="danger-fill" disabled={!acknowledged||pending>0} onclick={commitDeletion}>Supprimer définitivement l’élève</button><button disabled={pending>0} onclick={cancelLifecycle}>Annuler</button></div>
+            </section>
+          {/if}
         </section>
       {/if}
       <div class="table-wrap">
@@ -385,6 +456,7 @@
   .tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-top:16px;padding-bottom:8px}.tabs button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);font-weight:650}
   .group-list{display:grid;gap:8px}.group-row,.relation-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:6px}.group-row strong,.relation-row strong{overflow-wrap:anywhere}
   .detail{padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:12px 0}.detail .field{display:grid;gap:4px;flex:1;min-width:120px;font-size:12px}.member-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;max-height:300px;overflow:auto;margin-bottom:12px}.member{display:flex;align-items:center;gap:7px;overflow-wrap:anywhere;font-size:13px}.profile-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0 20px}.relation-row>div{flex:1;min-width:140px}.conflict{color:#b75a48;font-weight:600}.name-button{white-space:normal;overflow-wrap:anywhere;text-align:left;background:transparent;border:0;text-decoration:underline;padding:4px;font-size:12px;font-weight:600}.roster td:nth-child(2){font-size:12px;overflow-wrap:anywhere}.roster{min-width:850px}
+  .notice{background:var(--soft);padding:10px;border-left:3px solid var(--accent);margin-bottom:12px}.confirm-panel{display:grid;gap:12px;margin:12px 0;padding:14px;border:1px solid #b75a48;border-radius:8px;background:var(--surface)}.confirm-panel p{font-size:13px}.confirm-panel h3{margin:0}.confirm-panel .field{max-width:320px}.danger{border-color:#b75a48}.danger-fill{background:#a53e32;color:white;border-color:#a53e32;font-weight:600}.danger-fill:hover{background:#8c3026;color:white}.lifecycle-actions{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   @media(max-width:1120px){.workspace{grid-template-columns:1fr}nav{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));max-height:160px;overflow:auto}.search{margin-left:0}.table-wrap{max-height:55vh}}
 </style>

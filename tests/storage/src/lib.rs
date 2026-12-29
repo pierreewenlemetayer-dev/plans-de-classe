@@ -8,3 +8,6 @@ mod grouping;
 mod storage;
 #[path = "../../../src-tauri/src/backups.rs"]
 mod backups;
+
+#[path = "../../../src-tauri/src/lifecycle.rs"]
+mod lifecycle;

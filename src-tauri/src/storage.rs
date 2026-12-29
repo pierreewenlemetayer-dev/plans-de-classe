@@ -19,12 +19,14 @@ pub fn apply_schema(conn:&Connection, from:i64, to:i64)->StorageResult<()> {
 pub fn configure(conn:&Connection)->StorageResult<()>{
     conn.pragma_update(None,"foreign_keys","ON")?;
     conn.pragma_update(None,"trusted_schema","OFF")?;
+    conn.pragma_update(None,"secure_delete","ON")?;
     conn.busy_timeout(Duration::from_secs(5))?;
     Ok(())
 }
 
 pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()> {
     configure(conn)?;
+    conn.pragma_update(None,"journal_mode","DELETE")?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 0 || version > SCHEMA_VERSION {
         return Err("Base créée par une version plus récente du logiciel".into());
