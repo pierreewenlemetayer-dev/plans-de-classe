@@ -3,15 +3,20 @@
 mod storage;
 mod classes;
 mod grouping;
+mod backups;
+use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
 
 use rusqlite::Connection;
-use std::{path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::{Mutex,atomic::{AtomicU64,Ordering}}};
 use tauri::{Manager, State};
 
 struct Db {
     connection: Mutex<Connection>,
     backup_dir: PathBuf,
+    app_dir: PathBuf,
+    pending_restore: Mutex<Option<(u64,backups::Prepared)>>,
+    next_ticket: AtomicU64,
 }
 
 #[tauri::command]
@@ -119,18 +124,95 @@ fn delete_relation(db:State<'_,Db>,class_id:i64,first:i64,second:i64,kind:String
     Ok(saved(&db,&conn,()))
 }
 
+
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+struct RestorePreview {
+    ticket: u64,
+    preview: backups::Preview,
+}
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+struct RestoreResult {
+    dark: bool,
+    safety: backups::BackupInfo,
+    warning: Option<String>,
+}
+
+fn stage_backup(db:&Db,path:&std::path::Path)->Result<RestorePreview,String>{
+    let ready=backups::prepare(path).map_err(|e|e.to_string())?;
+    let ticket=db.next_ticket.fetch_add(1,Ordering::Relaxed);
+    let preview=ready.preview.clone();
+    *db.pending_restore.lock().map_err(|e|e.to_string())?=Some((ticket,ready));
+    Ok(RestorePreview{ticket,preview})
+}
+
+#[tauri::command]
+fn list_backups(db:State<'_,Db>)->Result<Vec<backups::BackupInfo>,String>{
+    backups::list_managed(&db.backup_dir).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+async fn export_backup(app:tauri::AppHandle,db:State<'_,Db>)->Result<Option<String>,String>{
+    let suggestion=format!("Plans-de-classe-{}.plcbackup",chrono::Local::now().format("%Y-%m-%d-%H%M"));
+    let chosen=app.dialog().file().set_title("Enregistrer une sauvegarde").set_file_name(suggestion)
+        .add_filter("Sauvegarde Plans de classe",&["plcbackup"]).blocking_save_file();
+    let Some(chosen)=chosen else{return Ok(None);};
+    let path=chosen.into_path().map_err(|e|e.to_string())?;
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let exported=backups::export(&conn,&db.app_dir,&path).map_err(|e|e.to_string())?;
+    Ok(Some(exported.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn preview_external_backup(app:tauri::AppHandle,db:State<'_,Db>)->Result<Option<RestorePreview>,String>{
+    *db.pending_restore.lock().map_err(|e|e.to_string())?=None;
+    let chosen=app.dialog().file().set_title("Choisir une sauvegarde Plans de classe")
+        .add_filter("Sauvegardes Plans de classe",&["plcbackup","sqlite3"]).blocking_pick_file();
+    let Some(chosen)=chosen else{return Ok(None);};
+    let path=chosen.into_path().map_err(|e|e.to_string())?;
+    stage_backup(&db,&path).map(Some)
+}
+#[tauri::command]
+async fn preview_local_backup(db:State<'_,Db>,id:String)->Result<RestorePreview,String>{
+    *db.pending_restore.lock().map_err(|e|e.to_string())?=None;
+    let path=backups::managed_path(&db.backup_dir,&id).map_err(|e|e.to_string())?;
+    stage_backup(&db,&path)
+}
+#[tauri::command]
+fn cancel_restore(db:State<'_,Db>)->Result<(),String>{
+    *db.pending_restore.lock().map_err(|e|e.to_string())?=None;
+    Ok(())
+}
+#[tauri::command]
+async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String>{
+    let mut pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
+    let prepared=match pending.as_ref(){
+        Some((actual,backup)) if *actual==ticket=>backup,
+        _=>return Err("L'aperçu a expiré. Sélectionne à nouveau la sauvegarde.".into()),
+    };
+    let dark=storage::read_theme(&prepared.connection).map_err(|e|e.to_string())?;
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let safety=backups::restore(&mut conn,&db.backup_dir,prepared).map_err(|e|e.to_string())?;
+    *pending=None;
+    let warning=storage::backup_daily(&conn,&db.backup_dir,chrono::Local::now().date_naive()).err()
+        .map(|_|"Restauration réussie, mais la copie quotidienne n'a pas pu être actualisée.".to_string());
+    Ok(RestoreResult{dark,safety,warning})
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let backup_dir = dir.join("sauvegardes");
             let mut conn = Connection::open(dir.join("plans-de-classe.sqlite3"))?;
             storage::initialize(&mut conn, &backup_dir)?;
-            app.manage(Db { connection: Mutex::new(conn), backup_dir });
+            app.manage(Db { connection: Mutex::new(conn), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

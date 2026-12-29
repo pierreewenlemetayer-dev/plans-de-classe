@@ -6,11 +6,13 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
-## Version 0.3.0 — Mes classes, groupes et relations
+## Version 0.4.0 — Sauvegardes et restauration
 
 Version de test : accueil, thème clair/sombre mémorisé, création et renommage de 20 classes au maximum, liste des élèves, saisie manuelle ou import CSV/TSV avec prévisualisation, tri et recherche, sexe, placement, bavardage et placement seul, retrait et réintégration. Groupes avec appartenance multiple et sans duplication des fiches ; fiches individuelles et relations réciproques, avec avertissement de contradiction. La base SQLite est migrée avec sauvegarde préalable ; chaque modification actualise la sauvegarde du jour (sept copies quotidiennes maximum).
 
-Les transferts, suppression définitive de classes et d’élèves, restauration des sauvegardes, salles et plans ne sont pas encore réalisés. Ne pas saisir de données réelles tant que l'application et la gestion complète du cycle des données n'ont pas été validées.
+Les paramètres permettent de consulter les copies quotidiennes et les copies de sécurité, créer un fichier portable .plcbackup, examiner une sauvegarde avant de la restaurer et confirmer le remplacement intégral. Chaque restauration exige une copie de sécurité préalable. Les sauvegardes de schémas antérieurs reconnus sont migrées dans une copie en mémoire sans modifier le fichier sélectionné. Les fichiers ne sont pas chiffrés. L'import vérifie la signature de l'application (quand disponible), la structure, les contraintes d'intégrité et les références ; limite provisoire de 256 Mio par fichier. Les exports n'écrasent jamais un fichier existant.
+
+Les transferts, suppression définitive de classes et d’élèves, restauration d’urgence si la base active empêche le démarrage, salles et plans ne sont pas encore réalisés. Ne pas saisir de données réelles tant que l'application et la gestion complète du cycle des données n'ont pas été validées.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
 - [Compilations macOS](../../actions) : les installateurs de test sont dans les artefacts des exécutions réussies.

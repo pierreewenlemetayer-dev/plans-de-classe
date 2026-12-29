@@ -1,15 +1,37 @@
-use rusqlite::{backup::Backup, Connection};
-use std::{error::Error, fs, path::Path, time::Duration};
+use rusqlite::{backup::{Backup,StepResult}, Connection};
+use std::{error::Error, fs, path::Path, time::{Duration,Instant}};
 
 pub type StorageResult<T> = Result<T, Box<dyn Error>>;
-const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
+pub const APPLICATION_ID: i64 = 0x50444331; // PDC1
+
+// Same definitions are used to migrate the live database and validate a backup.
+pub fn apply_schema(conn:&Connection, from:i64, to:i64)->StorageResult<()> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
+                        INSERT OR IGNORE INTO settings VALUES('dark',0);")?;
+    if from<2 && to>=2 {conn.execute_batch(crate::classes::SCHEMA)?;}
+    if from<3 && to>=3 {conn.execute_batch(crate::grouping::SCHEMA)?;}
+    if to>=4 {conn.pragma_update(None,"application_id",APPLICATION_ID)?;}
+    conn.pragma_update(None,"user_version",to)?;
+    Ok(())
+}
+
+pub fn configure(conn:&Connection)->StorageResult<()>{
+    conn.pragma_update(None,"foreign_keys","ON")?;
+    conn.pragma_update(None,"trusted_schema","OFF")?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(())
+}
 
 pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()> {
-    conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+    configure(conn)?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > SCHEMA_VERSION {
+    if version < 0 || version > SCHEMA_VERSION {
         return Err("Base créée par une version plus récente du logiciel".into());
+    }
+    if version == SCHEMA_VERSION {
+        let marker:i64=conn.pragma_query_value(None,"application_id",|r|r.get(0))?;
+        if marker!=APPLICATION_ID {return Err("Base non reconnue".into());}
     }
     if version < SCHEMA_VERSION {
         let exists: bool = conn.query_row(
@@ -19,16 +41,10 @@ pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()>
         if version > 0 || exists {
             fs::create_dir_all(backup_dir)?;
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%f");
-            snapshot(conn, &backup_dir.join(format!("migration-v{version}-{stamp}.sqlite3")))?;
+            snapshot_file(conn, &backup_dir.join(format!("migration-v{version}-{stamp}.sqlite3")),false)?;
         }
         let tx = conn.transaction()?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
-             INSERT OR IGNORE INTO settings VALUES('dark',0);",
-        )?;
-        if version < 2 { tx.execute_batch(crate::classes::SCHEMA)?; }
-        if version < 3 { tx.execute_batch(crate::grouping::SCHEMA)?; }
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        apply_schema(&tx,version,SCHEMA_VERSION)?;
         tx.commit()?;
     }
     Ok(())
@@ -48,26 +64,45 @@ pub fn write_theme(conn: &Connection, dark: bool) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn snapshot(conn: &Connection, destination: &Path) -> StorageResult<()> {
-    let temporary = destination.with_extension(format!("sqlite3.{}.tmp", std::process::id()));
-    let result = (|| -> StorageResult<()> {
-        let mut target = Connection::open(&temporary)?;
-        {
-            let backup = Backup::new(conn, &mut target)?;
-            backup.run_to_completion(64, Duration::from_millis(10), None)?;
+// The SQLite backup handle rolls back its destination unless it reaches Done.
+// Bound retries so a locked file cannot hang the application indefinitely.
+pub fn copy_database(source:&Connection,target:&mut Connection)->StorageResult<()>{
+    let backup=Backup::new(source,target)?;
+    let start=Instant::now();
+    loop {
+        if start.elapsed()>Duration::from_secs(30) {
+            return Err("Copie SQLite trop longue ou base occupée.".into());
         }
-        let integrity: String = target.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-        if integrity != "ok" {
-            return Err("Copie SQLite invalide".into());
+        match backup.step(256)? {
+            StepResult::Done=>return Ok(()),
+            StepResult::More=>{},
+            StepResult::Busy|StepResult::Locked=>std::thread::sleep(Duration::from_millis(50)),
+            _=>return Err("État inattendu pendant la copie SQLite.".into()),
         }
-        target.close().map_err(|(_, error)| error)?;
-        fs::rename(&temporary, destination)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
     }
-    result
+}
+
+pub fn snapshot(conn:&Connection,destination:&Path)->StorageResult<()> {
+    snapshot_file(conn,destination,true)
+}
+
+pub fn snapshot_file(conn:&Connection,destination:&Path,replace:bool)->StorageResult<()> {
+    let parent=destination.parent().filter(|p|!p.as_os_str().is_empty()).ok_or("Emplacement de sauvegarde invalide.")?;
+    // Private temporary file in the same directory; persist atomically only after validation.
+    let temporary=tempfile::Builder::new().prefix(".pdc-").suffix(".tmp").tempfile_in(parent)?;
+    let mut target=Connection::open(temporary.path())?;
+    target.pragma_update(None,"journal_mode","DELETE")?;
+    copy_database(conn,&mut target)?;
+    let integrity:String=target.pragma_query_value(None,"quick_check",|r|r.get(0))?;
+    if integrity!="ok"{return Err("Copie SQLite invalide.".into());}
+    target.close().map_err(|(_,error)|error)?;
+    temporary.as_file().sync_all()?;
+    if replace {temporary.persist(destination).map_err(|e|e.error)?;}
+    else {temporary.persist_noclobber(destination).map_err(|e|e.error)?;}
+    // Ensure the directory entry is durable where supported.
+    #[cfg(unix)]
+    {fs::File::open(parent)?.sync_all()?;}
+    Ok(())
 }
 
 pub fn backup_daily(conn: &Connection, dir: &Path, day: chrono::NaiveDate) -> StorageResult<()> {

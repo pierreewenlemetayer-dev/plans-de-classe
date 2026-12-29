@@ -3,6 +3,7 @@
   import { onMount, tick } from 'svelte';
   import logo from './assets/logo.png';
   import Classes from './Classes.svelte';
+  import Backups from './Backups.svelte';
 
   const pages = ['Mes classes', 'Mes salles', 'Mes plans de classe'] as const;
   type Page = '' | typeof pages[number] | 'Paramètres';
@@ -10,6 +11,7 @@
   let dark = $state(false);
   let ready = $state(false);
   let busy = $state(false);
+  let backupBusy = $state(false);
   let status = $state('Initialisation du stockage…');
   let error = $state(false);
   let heading = $state<HTMLHeadingElement>();
@@ -27,13 +29,13 @@
   });
   function report(message: string, failed: boolean) { status=message; error=failed; }
   async function navigate(next: Page) {
-    if(next===page || (page==='Mes classes'&&leaveGuard&&!leaveGuard()))return;
+    if(next===page || (leaveGuard&&!leaveGuard()))return;
     page = next;
     await tick();
     heading?.focus();
   }
   async function setTheme(value: boolean) {
-    if (!ready || busy || value === dark) return;
+    if (!ready || busy || backupBusy || value === dark) return;
     busy = true;
     error = false;
     status = 'Enregistrement en cours…';
@@ -86,11 +88,12 @@
         <div class="panel">
           <h2>Affichage</h2>
           <div class="setting-row"><span>Thème</span><div class="segment">
-            <button disabled={!ready || busy} aria-pressed={!dark} onclick={() => setTheme(false)}>Clair</button>
-            <button disabled={!ready || busy} aria-pressed={dark} onclick={() => setTheme(true)}>Sombre</button>
+            <button disabled={!ready || busy || backupBusy} aria-pressed={!dark} onclick={() => setTheme(false)}>Clair</button>
+            <button disabled={!ready || busy || backupBusy} aria-pressed={dark} onclick={() => setTheme(true)}>Sombre</button>
           </div></div>
+          {#if ready}<Backups {report} {registerLeave} onRestore={value=>dark=value} onBusyChange={value=>backupBusy=value}/>{/if}
           <h2>À propos</h2>
-          <p>Version 0.3.0 — version de test</p>
+          <p>Version 0.4.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
         {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
@@ -99,7 +102,7 @@
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.3.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.4.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}

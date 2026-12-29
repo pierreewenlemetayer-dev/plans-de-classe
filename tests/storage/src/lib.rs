@@ -6,3 +6,5 @@ mod classes;
 mod grouping;
 #[path = "../../../src-tauri/src/storage.rs"]
 mod storage;
+#[path = "../../../src-tauri/src/backups.rs"]
+mod backups;
