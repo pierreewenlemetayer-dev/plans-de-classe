@@ -13,6 +13,8 @@
   let status = $state('Initialisation du stockage…');
   let error = $state(false);
   let heading = $state<HTMLHeadingElement>();
+  let leaveGuard: (()=>boolean)|null = null;
+  function registerLeave(guard: (()=>boolean)|null) { leaveGuard=guard; }
   onMount(async () => {
     try {
       dark = await invoke<boolean>('read_theme');
@@ -25,6 +27,7 @@
   });
   function report(message: string, failed: boolean) { status=message; error=failed; }
   async function navigate(next: Page) {
+    if(next===page || (page==='Mes classes'&&leaveGuard&&!leaveGuard()))return;
     page = next;
     await tick();
     heading?.focus();
@@ -87,16 +90,16 @@
             <button disabled={!ready || busy} aria-pressed={dark} onclick={() => setTheme(true)}>Sombre</button>
           </div></div>
           <h2>À propos</h2>
-          <p>Version 0.2.0 — version de test</p>
+          <p>Version 0.3.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
-        {#if ready}<Classes {report}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
+        {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
       {:else}
         <div class="panel"><p>Cette rubrique sera disponible dans une prochaine version.</p></div>
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.2.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.3.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}

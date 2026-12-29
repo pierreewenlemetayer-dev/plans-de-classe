@@ -1,0 +1,8 @@
+// Test the exact native storage source independently of the desktop WebView.
+#![allow(dead_code)]
+#[path = "../../../src-tauri/src/classes.rs"]
+mod classes;
+#[path = "../../../src-tauri/src/grouping.rs"]
+mod grouping;
+#[path = "../../../src-tauri/src/storage.rs"]
+mod storage;

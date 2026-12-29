@@ -1,11 +1,29 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { onMount } from 'svelte';
-  import { options, parseNames, validName, type ClassSummary, type Student, type Name, type Mutation } from './roster';
-  let { report } : { report: (message: string, error: boolean) => void } = $props();
+  import { onMount, tick } from 'svelte';
+  import { options, parseNames, validName, type ClassSummary, type Student, type Name, type Mutation, type Group, type Relation, type RelationKind, type Strength, relationLabels, strengthLabels, otherStudent, relationsOf, hasConflict, studentLabel } from './roster';
+  let { report, registerLeave } : { report: (message: string, error: boolean) => void; registerLeave: (guard: (()=>boolean)|null)=>void } = $props();
   let classes = $state<ClassSummary[]>([]);
   let classId = $state<number | null>(null);
   let roster = $state<Student[]>([]);
+  let groups = $state<Group[]>([]);
+  let relations = $state<Relation[]>([]);
+  let view = $state<'students'|'groups'>('students');
+  let groupFilter = $state<number | null>(null);
+  let groupDraft = $state(false);
+  let groupId = $state<number|null>(null);
+  let groupName = $state('');
+  let memberIds = $state<number[]>([]);
+  let profileId = $state<number|null>(null);
+  let profileHeading = $state<HTMLHeadingElement>();
+  let profile = $derived(roster.find(s=>s.id===profileId));
+  let relationPeer = $state<number|null>(null);
+  let relationKind = $state<RelationKind>('avoid_pair');
+  let relationStrength = $state<Strength>('preferred');
+  let existingRelation = $derived(profileId!==null&&relationPeer!==null&&relations.some(r=>r.studentA===Math.min(profileId!,relationPeer!)&&r.studentB===Math.max(profileId!,relationPeer!)&&r.kind===relationKind));
+  let profileRelations = $derived(profileId===null?[]:relationsOf(relations,profileId).map(r=>({r,peer:roster.find(s=>s.id===otherStudent(r,profileId??-1))})));
+  let relationCount = $derived(new Map(roster.map(s=>[s.id,relationsOf(relations,s.id).length])));
+  let groupMembers = $derived(groupFilter===null?null:groups.find(g=>g.id===groupFilter)?.memberIds??[]);
   let pending = $state(0);
   let loading = $state(true);
   let message = $state('');
@@ -29,7 +47,7 @@
   let retiredCount = $derived(roster.filter(s=>!s.active).length);
   let collator = new Intl.Collator('fr', {sensitivity:'base',numeric:true});
   const normalize = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr');
-  let visible = $derived(roster.filter(s => (showRetired || s.active) && normalize(s.lastName+' '+s.firstName+' '+s.firstName+' '+s.lastName).includes(normalize(search.trim()))).sort((a,b)=>{
+  let visible = $derived(roster.filter(s => (groupMembers===null||groupMembers.includes(s.id)) && (showRetired || s.active) && normalize(s.lastName+' '+s.firstName+' '+s.firstName+' '+s.lastName).includes(normalize(search.trim()))).sort((a,b)=>{
     let comparison: number;
     if(sort==='lastName'||sort==='firstName') comparison=collator.compare(a[sort],b[sort]);
     else comparison=options[sort].findIndex(x=>x[0]===a[sort])-options[sort].findIndex(x=>x[0]===b[sort]);
@@ -40,9 +58,20 @@
     classes = (await invoke<ClassSummary[]>('list_classes')).sort((a,b)=>collator.compare(a.name,b.name));
   }
   async function refreshRoster(id:number) {
-    const rows = await invoke<Student[]>('list_students',{classId:id});
-    if(classId===id) roster=rows;
+    const [rows, loadedGroups, loadedRelations] = await Promise.all([
+      invoke<Student[]>('list_students',{classId:id}),
+      invoke<Group[]>('list_groups',{classId:id}),
+      invoke<Relation[]>('list_relations',{classId:id})
+    ]);
+    if(classId===id) {roster=rows;groups=loadedGroups;relations=loadedRelations;}
   }
+  onMount(()=>{
+    registerLeave(()=>{
+      if(pending>0){message='Attends la fin de l’enregistrement avant de quitter cette rubrique.';return false;}
+      return !hasDraft()||window.confirm('Abandonner la saisie non validée ?');
+    });
+    return ()=>registerLeave(null);
+  });
   onMount(async()=>{
     try {
       await refreshClasses();
@@ -52,10 +81,10 @@
   });
   async function choose(id:number) {
     if(pending||loading||classId===id) return;
-    if((adding && (firstName.trim()||lastName.trim())) || (importing && (paste.trim()||preview.length))) {
+    if(hasDraft()) {
       if(!window.confirm('Abandonner la saisie non validée ?')) return;
     }
-    classId=id; roster=[]; loading=true; message=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; preview=[]; paste=''; firstName=''; lastName='';
+    classId=id; roster=[]; groups=[];relations=[];resetClassView(); loading=true; message=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; preview=[]; paste=''; firstName=''; lastName='';
     try {await refreshRoster(id);}
     catch(e){message=errorText(e);}
     finally{loading=false;}
@@ -68,7 +97,7 @@
         const result=await operation();
         await apply(result.value);
         if(result.warning) message=result.warning;
-        report(result.warning??'Données enregistrées localement',!!result.warning);
+        report(result.warning??(pending>1?'Enregistrement en cours…':'Données enregistrées localement'),!!result.warning);
       } catch(e) {message=errorText(e);report('Modification non enregistrée ou affichage à actualiser',true);failed?.();}
       finally {pending--;}
     });
@@ -77,19 +106,19 @@
   function createOrRename(event:SubmitEvent){
     event.preventDefault();
     if(!className.trim()||pending) return;
-    if(!renaming && ((adding && (firstName.trim()||lastName.trim())) || (importing && (paste.trim()||preview.length))) && !window.confirm('Abandonner la saisie non validée ?')) return;
+    if(!renaming && hasDraft() && !window.confirm('Abandonner la saisie non validée ?')) return;
     const name=className.trim();
     if(renaming&&classId!==null){
       save(()=>invoke<Mutation<null>>('rename_class',{id:classId,name}),async()=>{renaming=false;className='';await refreshClasses();});
     } else{
-      save(()=>invoke<Mutation<number>>('create_class',{name}),async(id)=>{creating=false;className='';classId=id;roster=[];search='';adding=false;importing=false;preview=[];paste='';firstName='';lastName='';showRetired=false;await refreshClasses();await refreshRoster(id);});
+      save(()=>invoke<Mutation<number>>('create_class',{name}),async(id)=>{creating=false;className='';classId=id;roster=[];groups=[];relations=[];resetClassView();search='';adding=false;importing=false;preview=[];paste='';firstName='';lastName='';showRetired=false;await refreshClasses();await refreshRoster(id);});
     }
   }
   function add(event:SubmitEvent) {
     event.preventDefault();
     if(classId===null||pending||!validName({lastName,firstName})) return;
-    const id=classId;
-    save(()=>invoke<Mutation<null>>('add_students',{classId:id,names:[{lastName,firstName}]}),async()=>{lastName='';firstName='';await refreshRoster(id);await refreshClasses();});
+    const id=classId; const names=[{lastName,firstName}];
+    save(()=>invoke<Mutation<null>>('add_students',{classId:id,names}),async()=>{lastName='';firstName='';groupFilter=null;await refreshRoster(id);await refreshClasses();});
   }
   function makePreview() {
     try{ preview=parseNames(paste,order);importError=preview.length?'':'Aucun élève trouvé.'; }
@@ -106,12 +135,12 @@
   function importNames() {
     if(classId===null||pending||!preview.length||!preview.every(validName))return;
     const id=classId;const names=preview.map(n=>({...n}));
-    save(()=>invoke<Mutation<null>>('add_students',{classId:id,names}),async()=>{preview=[];paste='';importing=false;await refreshRoster(id);await refreshClasses();});
+    save(()=>invoke<Mutation<null>>('add_students',{classId:id,names}),async()=>{preview=[];paste='';importing=false;groupFilter=null;await refreshRoster(id);await refreshClasses();});
   }
   function update(student:Student,field:Sort|'active',value:string, input?: HTMLInputElement|HTMLSelectElement) {
     const id=student.id;
     const old=field==='active'?(student.active?'1':'0'):student[field];
-    if(value===old)return;
+    if(value===old&&pending===0)return;
     save(()=>invoke<Mutation<Student>>('update_student',{id,field,value}),async(row)=>{
       roster=roster.map(s=>s.id===id?row:s);
       if(field==='active') await refreshClasses();
@@ -122,6 +151,67 @@
     update(student,field,input.value,input);
   }
   function changeSort(field:Sort) {if(sort===field)descending=!descending;else{sort=field;descending=false;}}
+  function hasDraft() {
+    return groupDraft || relationPeer!==null || (adding&&(firstName.trim()||lastName.trim())) || (importing&&(paste.trim()||preview.length));
+  }
+  function resetClassView(){
+    view='students';groupFilter=null;groupDraft=false;groupId=null;groupName='';memberIds=[];profileId=null;relationPeer=null;
+  }
+  function switchView(next:'students'|'groups') {
+    if(view===next||pending)return;
+    if(hasDraft()&&!window.confirm('Abandonner la saisie non validée ?'))return;
+    adding=false;importing=false;paste='';preview=[];lastName='';firstName='';groupDraft=false;profileId=null;relationPeer=null;
+    view=next;
+  }
+  function openGroup(g?:Group) {
+    if(groupDraft&&!window.confirm('Abandonner les modifications du groupe ?'))return;
+    groupId=g?.id??null;groupName=g?.name??'';memberIds=g?[...g.memberIds]:[];groupDraft=true;
+  }
+  function toggleMember(id:number,checked:boolean) {
+    memberIds=checked?[...new Set([...memberIds,id])]:memberIds.filter(x=>x!==id);
+  }
+  function saveGroup(event:SubmitEvent){
+    event.preventDefault();if(classId===null||pending||!groupName.trim())return;
+    const id=classId, gid=groupId, name=groupName.trim(), members=[...memberIds];
+    save(()=>invoke<Mutation<number>>('save_group',{classId:id,groupId:gid,name,memberIds:members}),async()=>{groupDraft=false;await refreshRoster(id);});
+  }
+  function deleteGroup(g:Group){
+    if(classId===null||pending||!window.confirm('Supprimer le groupe « '+g.name+' » ? Les fiches des élèves seront conservées.'))return;
+    const id=classId;
+    save(()=>invoke<Mutation<null>>('delete_group',{classId:id,id:g.id}),async()=>{if(groupFilter===g.id)groupFilter=null;if(groupId===g.id)groupDraft=false;await refreshRoster(id);});
+  }
+  async function openProfile(id:number){
+    if(profileId===id)return;
+    if(relationPeer!==null&&!window.confirm('Abandonner la relation non validée ?'))return;
+    profileId=id;relationPeer=null;relationKind='avoid_pair';relationStrength='preferred';await tick();profileHeading?.focus();
+  }
+  function closeProfile(){
+    if(relationPeer!==null&&!window.confirm('Abandonner la relation non validée ?'))return;
+    profileId=null;relationPeer=null;
+  }
+  function setRelation(first:number,second:number,kind:RelationKind,strength:Strength,clearDraft=false){
+    if(classId===null||pending)return;
+    const id=classId;
+    save(()=>invoke<Mutation<null>>('set_relation',{classId:id,first,second,kind,strength}),async()=>{if(clearDraft)relationPeer=null;relations=await invoke<Relation[]>('list_relations',{classId:id});});
+  }
+  function addRelation(event:SubmitEvent){
+    event.preventDefault();
+    if(profileId===null||relationPeer===null)return;
+    setRelation(profileId,relationPeer,relationKind,relationStrength,true);
+  }
+  function removeRelation(r:Relation){
+    if(classId===null||pending)return;
+    const id=classId;
+    save(()=>invoke<Mutation<null>>('delete_relation',{classId:id,first:r.studentA,second:r.studentB,kind:r.kind}),async()=>{relations=await invoke<Relation[]>('list_relations',{classId:id});});
+  }
+  function activeGroupCount(g:Group){return roster.filter(s=>g.memberIds.includes(s.id)&&s.active).length;}
+  function showGroup(g:Group){
+    if(groupDraft&&!window.confirm('Abandonner les modifications du groupe ?'))return;
+    groupDraft=false;groupFilter=g.id;view='students';search='';profileId=null;showRetired=false;
+  }
+  let sortedRoster = $derived([...roster].sort((a,b)=>collator.compare(a.lastName,b.lastName)||collator.compare(a.firstName,b.firstName)||a.id-b.id));
+  const relationKinds = Object.keys(relationLabels) as RelationKind[];
+  const strengths = Object.keys(strengthLabels) as Strength[];
   const criteria = ['sex','placement','talk','solo'] as const;
   const headings: {key:Sort; label:string}[] = [
     {key:'lastName',label:'Nom'},{key:'firstName',label:'Prénom'},{key:'sex',label:'Sexe'},{key:'placement',label:'Placement'},{key:'talk',label:'Bavardage'},{key:'solo',label:'Placement seul'}
@@ -158,9 +248,36 @@
       {#if renaming}
         <form class="inline-form" onsubmit={createOrRename}><label for="rename-class">Nouveau nom</label><input id="rename-class" required maxlength="200" bind:value={className}/><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Valider</button><button type="button" class="compact" onclick={()=>renaming=false}>Annuler</button></form>
       {/if}
+      <div class="tabs" aria-label="Rubriques de la classe">
+        <button aria-pressed={view==='students'} disabled={pending>0} onclick={()=>switchView('students')}>Élèves</button>
+        <button aria-pressed={view==='groups'} disabled={pending>0} onclick={()=>switchView('groups')}>Groupes ({groups.length})</button>
+      </div>
+      {#if view==='groups'}
+        <div class="toolbar"><button class="primary" disabled={pending>0} onclick={()=>openGroup()}>+ Nouveau groupe</button></div>
+        {#if groups.length===0&&!groupDraft}<p class="muted">Aucun groupe enregistré pour cette classe.</p>{/if}
+        <div class="group-list">
+          {#each groups as g (g.id)}
+            <div class="group-row"><div><strong>{g.name}</strong><p class="small muted">{activeGroupCount(g)} élève{activeGroupCount(g)===1?' actif':'s actifs'}</p></div><div class="actions"><button class="compact" disabled={pending>0} onclick={()=>showGroup(g)}>Voir les élèves</button><button class="compact" disabled={pending>0} onclick={()=>openGroup(g)}>Modifier</button><button class="compact" disabled={pending>0} onclick={()=>deleteGroup(g)}>Supprimer</button></div></div>
+          {/each}
+        </div>
+        {#if groupDraft}
+          <form class="detail" onsubmit={saveGroup}>
+            <h3>{groupId===null?'Créer un groupe':'Modifier le groupe'}</h3>
+            <div class="field"><label for="group-name">Nom du groupe</label><input id="group-name" required maxlength="200" bind:value={groupName}/></div>
+            <div class="member-tools"><span>{memberIds.length} sélectionné{memberIds.length===1?'':'s'}</span><button type="button" class="compact" onclick={()=>memberIds=roster.filter(s=>s.active).map(s=>s.id)}>Tous les actifs</button><button type="button" class="compact" onclick={()=>memberIds=[]}>Aucun</button></div>
+            <div class="member-list">
+              {#each sortedRoster as s (s.id)}
+                <label class="member"><input type="checkbox" checked={memberIds.includes(s.id)} onchange={e=>toggleMember(s.id,e.currentTarget.checked)}/>{studentLabel(s,roster)}{s.active?'':' (retiré)'}</label>
+              {:else}<p class="muted">Ajoute d'abord des élèves à la classe.</p>{/each}
+            </div>
+            <div class="actions"><button type="submit" class="primary" disabled={pending>0||!groupName.trim()}>Enregistrer le groupe</button><button type="button" onclick={()=>{if(window.confirm('Abandonner les modifications du groupe ?'))groupDraft=false;}}>Annuler</button></div>
+          </form>
+        {/if}
+      {:else}
       <div class="toolbar">
-        <button class="primary" disabled={pending>0} onclick={()=>{adding=!adding;}}>+ Ajouter un élève</button>
-        <button disabled={pending>0} onclick={()=>{importing=!importing;}}>Importer une liste</button>
+        <button class="primary" disabled={pending>0} onclick={()=>{if(!adding||(!lastName.trim()&&!firstName.trim())||window.confirm('Abandonner la saisie non validée ?')){if(adding){firstName='';lastName='';}adding=!adding;}}}>+ Ajouter un élève</button>
+        <button disabled={pending>0} onclick={()=>{if(!importing||(!paste.trim()&&!preview.length)||window.confirm('Abandonner la liste non validée ?')){if(importing){paste='';preview=[];}importing=!importing;}}}>Importer une liste</button>
+        <select aria-label="Filtrer par groupe" bind:value={groupFilter}><option value={null}>Classe entière</option>{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select>
         <input class="search" aria-label="Rechercher un élève" placeholder="Rechercher…" bind:value={search}/>
       </div>
       {#if adding}
@@ -190,26 +307,54 @@
           {/if}
         </div>
       {/if}
+      {#if profile}
+        <section class="detail" aria-label="Fiche individuelle">
+          <div class="title-row"><div><h3 bind:this={profileHeading} tabindex="-1">Fiche de {studentLabel(profile,roster)}</h3>{#if !profile.active}<p class="muted small">Élève retiré</p>{/if}</div><button class="compact" onclick={closeProfile}>Fermer la fiche</button></div>
+          <div class="profile-fields">
+            <label class="field">Nom <input maxlength="200" value={profile.lastName} onchange={e=>profile&&edit(e,profile,'lastName')}/></label>
+            <label class="field">Prénom <input maxlength="200" value={profile.firstName} onchange={e=>profile&&edit(e,profile,'firstName')}/></label>
+            {#each criteria as key}
+              <label class="field">{headings.find(h=>h.key===key)?.label}<select aria-label={'Fiche : '+headings.find(h=>h.key===key)?.label} value={profile[key]} onchange={e=>profile&&edit(e,profile,key)}>{#each options[key] as option}<option value={option[0]}>{option[1]}</option>{/each}</select></label>
+            {/each}
+          </div>
+          <h3>Relations entre élèves</h3>
+          {#each profileRelations as {r,peer} (r.studentA+'-'+r.studentB+'-'+r.kind)}
+            <div class="relation-row">
+              <div><strong>{peer?studentLabel(peer,roster):'Élève introuvable'}</strong>{#if peer&&!peer.active}<span class="muted small"> (retiré)</span>{/if}<p class="small">{relationLabels[r.kind]}</p>{#if hasConflict(relations,r)}<p class="conflict small">Consignes contradictoires pour ce binôme.</p>{/if}</div>
+              <select aria-label={'Priorité '+relationLabels[r.kind]+' '+(peer?studentLabel(peer,roster):'')} value={r.strength} disabled={pending>0} onchange={e=>setRelation(r.studentA,r.studentB,r.kind,e.currentTarget.value as Strength)}>{#each strengths as st}<option value={st}>{strengthLabels[st]}</option>{/each}</select>
+              <button class="compact" disabled={pending>0} aria-label={'Supprimer la relation '+relationLabels[r.kind]+' '+(peer?studentLabel(peer,roster):'')} onclick={()=>removeRelation(r)}>Supprimer</button>
+            </div>
+          {:else}<p class="muted small">Aucune relation enregistrée.</p>{/each}
+          <form class="inline-form" onsubmit={addRelation}>
+            <label class="field">Autre élève<select aria-label="Autre élève" bind:value={relationPeer} required><option value={null}>Choisir…</option>{#each sortedRoster.filter(s=>s.id!==profileId&&s.active) as s (s.id)}<option value={s.id}>{studentLabel(s,roster)}</option>{/each}</select></label>
+            <label class="field">Relation<select aria-label="Relation" bind:value={relationKind}>{#each relationKinds as kind}<option value={kind}>{relationLabels[kind]}</option>{/each}</select></label>
+            <label class="field">Priorité<select aria-label="Priorité" bind:value={relationStrength}>{#each strengths as st}<option value={st}>{strengthLabels[st]}</option>{/each}</select></label>
+            <button type="submit" class="primary compact" disabled={pending>0||relationPeer===null}>{existingRelation?'Mettre à jour la relation':'Ajouter la relation'}</button>
+          </form>
+        </section>
+      {/if}
       <div class="table-wrap">
         <table class="roster">
-          <thead><tr>{#each headings as h}<th aria-sort={sort===h.key?(descending?'descending':'ascending'):'none'}><button class="sort" onclick={()=>changeSort(h.key)}>{h.label}{sort===h.key?(descending?' ↓':' ↑'):''}</button></th>{/each}<th><span class="sr-only">Actions</span></th></tr></thead>
+          <thead><tr>{#each headings as h}<th aria-sort={sort===h.key?(descending?'descending':'ascending'):'none'}><button class="sort" onclick={()=>changeSort(h.key)}>{h.label}{sort===h.key?(descending?' ↓':' ↑'):''}</button></th>{/each}<th>Relations</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
           {#each visible as s (s.id)}
             <tr class={{retired:!s.active}}>
-              <td><input aria-label={'Nom de '+s.firstName+' '+s.lastName} value={s.lastName} maxlength="200" onchange={e=>edit(e,s,'lastName')}/></td>
-              <td><input aria-label={'Prénom de '+s.firstName+' '+s.lastName} value={s.firstName} maxlength="200" onchange={e=>edit(e,s,'firstName')}/></td>
+              <td><button class="name-button" aria-label={'Ouvrir la fiche de '+studentLabel(s,roster)} onclick={()=>openProfile(s.id)}>{s.lastName}</button></td>
+              <td>{s.firstName}{studentLabel(s,roster).slice((s.firstName+' '+s.lastName).length)}</td>
               {#each criteria as key}
-                <td><select aria-label={headings.find(h=>h.key===key)?.label+' de '+s.firstName+' '+s.lastName} value={s[key]} onchange={e=>edit(e,s,key)}>{#each options[key] as option}<option value={option[0]}>{option[1]}</option>{/each}</select></td>
+                <td><select aria-label={headings.find(h=>h.key===key)?.label+' de '+studentLabel(s,roster)} value={s[key]} onchange={e=>edit(e,s,key)}>{#each options[key] as option}<option value={option[0]}>{option[1]}</option>{/each}</select></td>
               {/each}
+              <td><button class="compact" aria-label={'Relations de '+studentLabel(s,roster)} onclick={()=>openProfile(s.id)}>{relationCount.get(s.id)??0}</button></td>
               <td><button class="compact action" disabled={pending>0} onclick={()=>update(s,'active',s.active?'0':'1')}>{s.active?'Retirer':'Réintégrer'}</button></td>
             </tr>
           {:else}
-            <tr><td colspan="7" class="empty-row">{search?'Aucun élève correspondant.':'Aucun élève à afficher.'}</td></tr>
+            <tr><td colspan="8" class="empty-row">{search?'Aucun élève correspondant.':'Aucun élève à afficher.'}</td></tr>
           {/each}
           </tbody>
         </table>
       </div>
       <div class="table-foot"><span class="muted small">Les modifications sont enregistrées automatiquement après chaque champ.</span>{#if retiredCount}<label class="small"><input type="checkbox" bind:checked={showRetired}/> Afficher les élèves retirés ({retiredCount})</label>{/if}</div>
+      {/if}
     {/if}
   </section>
 </div>
@@ -233,10 +378,13 @@
   .feedback{background:var(--soft);color:var(--fg);padding:10px;border-left:3px solid #b75a48;margin:0 0 12px;overflow-wrap:anywhere}
   .table-wrap{overflow:auto;max-height:58vh;border:1px solid var(--line);border-radius:8px}table{border-collapse:separate;border-spacing:0;text-align:left;min-width:100%}
   th{position:sticky;top:0;background:var(--soft);z-index:1;font-size:12px;padding:4px;white-space:nowrap}td{padding:3px;border-top:1px solid var(--line)}
-  .roster{min-width:790px}.roster input,.roster select{width:100%;padding:6px 5px;border-color:transparent;font-size:12px}.roster input:focus,.roster select:focus{border-color:var(--accent)}
+  .roster{min-width:790px}.roster select{width:100%;padding:6px 5px;border-color:transparent;font-size:12px}.roster select:focus{border-color:var(--accent)}
   .roster td:nth-child(1),.roster td:nth-child(2){min-width:105px;max-width:150px}.roster td:nth-child(3){min-width:105px}.roster td:nth-child(4){min-width:145px}.roster td:nth-child(5){min-width:135px}.roster td:nth-child(6){min-width:100px}
   .sort{background:transparent;border:0;padding:5px;font-weight:650}.action{font-size:11px}.retired{opacity:.65}.table-foot{margin-top:12px}.table-foot label{display:flex;align-items:center;gap:5px}
   .empty{padding:36px 12px;text-align:center}.empty p{color:var(--muted);margin:8px 0 18px}.empty-row{text-align:center;padding:24px;color:var(--muted)}
+  .tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-top:16px;padding-bottom:8px}.tabs button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);font-weight:650}
+  .group-list{display:grid;gap:8px}.group-row,.relation-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:6px}.group-row strong,.relation-row strong{overflow-wrap:anywhere}
+  .detail{padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:12px 0}.detail .field{display:grid;gap:4px;flex:1;min-width:120px;font-size:12px}.member-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;max-height:300px;overflow:auto;margin-bottom:12px}.member{display:flex;align-items:center;gap:7px;overflow-wrap:anywhere;font-size:13px}.profile-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0 20px}.relation-row>div{flex:1;min-width:140px}.conflict{color:#b75a48;font-weight:600}.name-button{white-space:normal;overflow-wrap:anywhere;text-align:left;background:transparent;border:0;text-decoration:underline;padding:4px;font-size:12px;font-weight:600}.roster td:nth-child(2){font-size:12px;overflow-wrap:anywhere}.roster{min-width:850px}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   @media(max-width:1120px){.workspace{grid-template-columns:1fr}nav{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));max-height:160px;overflow:auto}.search{margin-left:0}.table-wrap{max-height:55vh}}
 </style>

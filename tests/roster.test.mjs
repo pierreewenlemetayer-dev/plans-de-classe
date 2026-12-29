@@ -29,3 +29,21 @@ test('homonymes distincts dans une liste et pas de données invalides',()=>{
   assert.throws(()=>parseNames('"Exemple;Camille'));
   assert.ok(!validName({lastName:'A\nB',firstName:'C'}));
 });
+import { relationsOf, hasConflict, studentLabel, otherStudent } from '../src/roster.ts';
+test('relations réciproques et contradiction explicite',()=>{
+  const r={studentA:1,studentB:2,kind:'avoid_near',strength:'required'};
+  const pair={studentA:1,studentB:2,kind:'pair',strength:'preferred'};
+  assert.deepEqual(relationsOf([r],1),relationsOf([r],2));
+  assert.equal(otherStudent(r,1),2);
+  assert.equal(otherStudent(r,2),1);
+  assert.ok(hasConflict([r,pair],r));
+  assert.ok(hasConflict([r,pair],pair));
+  assert.ok(!hasConflict([r],r));
+});
+test('les homonymes sont désambiguïsés, même si les lignes sont triées',()=>{
+  const a={id:1,firstName:'Alex',lastName:'Fictif'};
+  const b={id:2,firstName:'Alex',lastName:'Fictif'};
+  assert.equal(studentLabel(a,[b,a]),'Alex Fictif (1)');
+  assert.equal(studentLabel(b,[b,a]),'Alex Fictif (2)');
+  assert.equal(studentLabel(a,[a]),'Alex Fictif');
+});

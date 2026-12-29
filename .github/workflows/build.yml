@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Tests indépendants (interface et SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - run: cargo test --manifest-path tests/storage/Cargo.toml
   macos:
     name: macOS (${{ matrix.target }})
     strategy:
@@ -43,7 +60,7 @@ jobs:
         run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: Plans-de-classe-0.2.0-${{ matrix.target }}
+          name: Plans-de-classe-0.3.0-${{ matrix.target }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 7

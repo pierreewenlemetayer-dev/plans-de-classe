@@ -1,6 +1,6 @@
 {
   "name": "plans-de-classe",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,18 +9,20 @@
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "icons": "tauri icon src/assets/logo.png",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:ui": "playwright test"
   },
   "dependencies": {
-    "svelte": "^5.0.0",
-    "@tauri-apps/api": "^2.0.0"
+    "@tauri-apps/api": "^2.0.0",
+    "svelte": "^5.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tauri-apps/cli": "^2.0.0",
+    "svelte-check": "^4.1.0",
     "typescript": "^5.7.0",
-    "vite": "^6.0.0",
-    "svelte-check": "^4.1.0"
+    "vite": "^6.0.0"
   },
   "license": "GPL-3.0-only"
 }

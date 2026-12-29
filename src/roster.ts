@@ -43,3 +43,23 @@ export function parseNames(source: string, order: 'lastFirst' | 'firstLast' = 'l
   return rows.map(r=> order==='lastFirst' ? {lastName:r[0]??'',firstName:r[1]??''} : {firstName:r[0]??'',lastName:r[1]??''});
 }
 export function validName(name: Name) { return [name.lastName,name.firstName].every(v=>v.trim().length>0 && Array.from(v.trim()).length<=200 && !/[\u0000-\u001f\u007f-\u009f]/.test(v.trim())); }
+
+export type Group = { id: number; classId: number; name: string; memberIds: number[] };
+export type RelationKind = 'avoid_pair'|'avoid_near'|'pair';
+export type Strength = 'preferred'|'required';
+export type Relation = { studentA: number; studentB: number; kind: RelationKind; strength: Strength };
+export const relationLabels: Record<RelationKind,string> = {
+  avoid_pair:'Éviter le binôme', avoid_near:'Éloigner suffisamment', pair:'Former un binôme'
+};
+export const strengthLabels: Record<Strength,string> = {preferred:'Souhaitable',required:'Impératif'};
+export function otherStudent(r:Relation,id:number) { return r.studentA===id?r.studentB:r.studentA; }
+export function relationsOf(relations:Relation[],id:number) { return relations.filter(r=>r.studentA===id||r.studentB===id); }
+export function hasConflict(relations:Relation[],r:Relation) {
+  return relations.some(x=>x.studentA===r.studentA&&x.studentB===r.studentB&&((r.kind==='pair'&&x.kind!=='pair')||(r.kind!=='pair'&&x.kind==='pair')));
+}
+// Make homonyms distinguishable without guessing or exposing the stable database identifier.
+export function studentLabel(student:Student,roster:Student[]):string {
+  const name=student.firstName+' '+student.lastName;
+  const same=roster.filter(s=>s.firstName.toLocaleLowerCase('fr')===student.firstName.toLocaleLowerCase('fr')&&s.lastName.toLocaleLowerCase('fr')===student.lastName.toLocaleLowerCase('fr')).sort((a,b)=>a.id-b.id);
+  return same.length>1 ? name+' ('+(same.findIndex(s=>s.id===student.id)+1)+')' : name;
+}

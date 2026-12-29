@@ -11,3 +11,5 @@ src-tauri/icons/
 *.sqlite-*
 *.db
 *.db-*
+playwright-report/
+test-results/

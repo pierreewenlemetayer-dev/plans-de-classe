@@ -2,6 +2,7 @@
 
 mod storage;
 mod classes;
+mod grouping;
 use serde::Serialize;
 
 use rusqlite::Connection;
@@ -82,6 +83,42 @@ fn update_student(db: State<'_, Db>, id: i64, field: String, value: String) -> R
     Ok(saved(&db, &conn, student))
 }
 
+
+#[tauri::command]
+fn list_groups(db: State<'_, Db>, class_id:i64) -> Result<Vec<grouping::Group>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    grouping::list_groups(&conn,class_id).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn save_group(db: State<'_,Db>,class_id:i64,group_id:Option<i64>,name:String,member_ids:Vec<i64>)->Result<Mutation<i64>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let id=grouping::save_group(&mut conn,class_id,group_id,&name,member_ids).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,id))
+}
+#[tauri::command]
+fn delete_group(db:State<'_,Db>,class_id:i64,id:i64)->Result<Mutation<()>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    grouping::delete_group(&conn,class_id,id).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+#[tauri::command]
+fn list_relations(db:State<'_,Db>,class_id:i64)->Result<Vec<grouping::Relation>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    grouping::list_relations(&conn,class_id).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn set_relation(db:State<'_,Db>,class_id:i64,first:i64,second:i64,kind:String,strength:String)->Result<Mutation<()>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    grouping::set_relation(&mut conn,class_id,first,second,&kind,&strength).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+#[tauri::command]
+fn delete_relation(db:State<'_,Db>,class_id:i64,first:i64,second:i64,kind:String)->Result<Mutation<()>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    grouping::delete_relation(&conn,class_id,first,second,&kind).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -93,7 +130,7 @@ fn main() {
             app.manage(Db { connection: Mutex::new(conn), backup_dir });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

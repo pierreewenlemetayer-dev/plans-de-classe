@@ -2,7 +2,7 @@ use rusqlite::{backup::Backup, Connection};
 use std::{error::Error, fs, path::Path, time::Duration};
 
 pub type StorageResult<T> = Result<T, Box<dyn Error>>;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -27,6 +27,7 @@ pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()>
              INSERT OR IGNORE INTO settings VALUES('dark',0);",
         )?;
         if version < 2 { tx.execute_batch(crate::classes::SCHEMA)?; }
+        if version < 3 { tx.execute_batch(crate::grouping::SCHEMA)?; }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -133,6 +134,28 @@ mod tests {
         assert!(read_theme(&conn).unwrap());
         assert!(crate::classes::list_classes(&conn).unwrap().is_empty());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn upgrade_from_02_preserves_roster_and_creates_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
+            INSERT INTO settings VALUES('dark',1);").unwrap();
+        conn.execute_batch(crate::classes::SCHEMA).unwrap();
+        conn.pragma_update(None,"user_version",2).unwrap();
+        let id=crate::classes::create_class(&mut conn,"Classe fictive").unwrap();
+        crate::classes::add_students(&mut conn,id,vec![crate::classes::StudentName{last_name:"Test".into(),first_name:"Exemple".into()}]).unwrap();
+        let sid:i64=conn.query_row("SELECT id FROM students",[],|r|r.get(0)).unwrap();
+        crate::classes::update_student(&conn,sid,"placement","first_required").unwrap();
+        initialize(&mut conn,dir.path()).unwrap();
+        assert!(read_theme(&conn).unwrap());
+        assert_eq!(conn.query_row("SELECT placement FROM students WHERE id=?1",[sid],|r|r.get::<_,String>(0)).unwrap(),"first_required");
+        assert_eq!(crate::grouping::list_groups(&conn,id).unwrap().len(),0);
+        let copy=fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+        let old=Connection::open(copy).unwrap();
+        assert_eq!(old.query_row("SELECT count(*) FROM students",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(old.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),2);
     }
 
     #[test]

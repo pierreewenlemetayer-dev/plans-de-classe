@@ -49,7 +49,7 @@ pub struct StudentName {
     pub first_name: String,
 }
 
-fn clean_name(value: &str) -> StorageResult<String> {
+pub(crate) fn clean_name(value: &str) -> StorageResult<String> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > 200 || name.chars().any(|c| c.is_control()) {
         return Err("Indique un nom non vide, sans caractère de contrôle (200 caractères maximum).".into());
