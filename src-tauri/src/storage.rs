@@ -2,7 +2,7 @@ use rusqlite::{backup::Backup, Connection};
 use std::{error::Error, fs, path::Path, time::Duration};
 
 pub type StorageResult<T> = Result<T, Box<dyn Error>>;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -16,7 +16,7 @@ pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()>
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings')",
             [], |row| row.get(0),
         )?;
-        if exists {
+        if version > 0 || exists {
             fs::create_dir_all(backup_dir)?;
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%f");
             snapshot(conn, &backup_dir.join(format!("migration-v{version}-{stamp}.sqlite3")))?;
@@ -26,6 +26,7 @@ pub fn initialize(conn: &mut Connection, backup_dir: &Path) -> StorageResult<()>
             "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
              INSERT OR IGNORE INTO settings VALUES('dark',0);",
         )?;
+        if version < 2 { tx.execute_batch(crate::classes::SCHEMA)?; }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -119,7 +120,19 @@ mod tests {
         let copy = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
         assert!(read_theme(&Connection::open(copy).unwrap()).unwrap());
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn upgrade_from_01_preserves_theme_and_creates_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
+            INSERT INTO settings VALUES('dark',1); PRAGMA user_version=1;").unwrap();
+        initialize(&mut conn, dir.path()).unwrap();
+        assert!(read_theme(&conn).unwrap());
+        assert!(crate::classes::list_classes(&conn).unwrap().is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

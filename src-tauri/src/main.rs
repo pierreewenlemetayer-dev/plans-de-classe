@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod storage;
+mod classes;
+use serde::Serialize;
 
 use rusqlite::Connection;
 use std::{path::PathBuf, sync::Mutex};
@@ -27,6 +29,59 @@ fn write_theme(db: State<'_, Db>, dark: bool) -> Result<Option<String>, String> 
     Ok(warning)
 }
 
+
+#[derive(Serialize)]
+struct Mutation<T> {
+    value: T,
+    warning: Option<String>,
+}
+
+fn saved<T>(db: &Db, conn: &Connection, value: T) -> Mutation<T> {
+    let warning = storage::backup_daily(conn, &db.backup_dir, chrono::Local::now().date_naive())
+        .err().map(|_| "Données enregistrées, mais sauvegarde de sécurité impossible".to_string());
+    Mutation { value, warning }
+}
+
+#[tauri::command]
+fn list_classes(db: State<'_, Db>) -> Result<Vec<classes::ClassSummary>, String> {
+    let conn = db.connection.lock().map_err(|e| e.to_string())?;
+    classes::list_classes(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_class(db: State<'_, Db>, name: String) -> Result<Mutation<i64>, String> {
+    let mut conn = db.connection.lock().map_err(|e| e.to_string())?;
+    let id = classes::create_class(&mut conn, &name).map_err(|e| e.to_string())?;
+    Ok(saved(&db, &conn, id))
+}
+
+#[tauri::command]
+fn rename_class(db: State<'_, Db>, id: i64, name: String) -> Result<Mutation<()>, String> {
+    let mut conn = db.connection.lock().map_err(|e| e.to_string())?;
+    classes::rename_class(&mut conn, id, &name).map_err(|e| e.to_string())?;
+    Ok(saved(&db, &conn, ()))
+}
+
+#[tauri::command]
+fn list_students(db: State<'_, Db>, class_id: i64) -> Result<Vec<classes::Student>, String> {
+    let conn = db.connection.lock().map_err(|e| e.to_string())?;
+    classes::list_students(&conn, class_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_students(db: State<'_, Db>, class_id: i64, names: Vec<classes::StudentName>) -> Result<Mutation<()>, String> {
+    let mut conn = db.connection.lock().map_err(|e| e.to_string())?;
+    classes::add_students(&mut conn, class_id, names).map_err(|e| e.to_string())?;
+    Ok(saved(&db, &conn, ()))
+}
+
+#[tauri::command]
+fn update_student(db: State<'_, Db>, id: i64, field: String, value: String) -> Result<Mutation<classes::Student>, String> {
+    let conn = db.connection.lock().map_err(|e| e.to_string())?;
+    let student = classes::update_student(&conn, id, &field, &value).map_err(|e| e.to_string())?;
+    Ok(saved(&db, &conn, student))
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -38,7 +93,7 @@ fn main() {
             app.manage(Db { connection: Mutex::new(conn), backup_dir });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

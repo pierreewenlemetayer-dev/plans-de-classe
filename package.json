@@ -1,6 +1,6 @@
 {
   "name": "plans-de-classe",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,8 @@
     "build": "vite build",
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "icons": "tauri icon src/assets/logo.png"
+    "icons": "tauri icon src/assets/logo.png",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "svelte": "^5.0.0",
