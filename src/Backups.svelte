@@ -3,7 +3,7 @@
   import {onMount} from 'svelte';
   type BackupInfo={id:string;kind:'daily'|'migration'|'beforeRestore';modified:string;size:number};
   type PreviewClass={name:string;active:number;retired:number};
-  type Preview={source:string;schemaVersion:number;classes:PreviewClass[];groups:number;relations:number};
+  type Preview={source:string;schemaVersion:number;classes:PreviewClass[];groups:number;relations:number;rooms:number};
   type Ticket={ticket:number;preview:Preview};
   type RestoreResult={dark:boolean;safety:BackupInfo;warning:string|null};
   let {report,registerLeave,onRestore,onBusyChange}:{
@@ -100,6 +100,7 @@
         <div><strong>{totalRetired}</strong><span>Élèves retirés</span></div>
         <div><strong>{pending.preview.groups}</strong><span>Groupes</span></div>
         <div><strong>{pending.preview.relations}</strong><span>Relations</span></div>
+        <div><strong>{pending.preview.rooms??0}</strong><span>Salles</span></div>
       </div>
       {#if pending.preview.classes.length}
         <div class="preview-table"><table><thead><tr><th>Classe</th><th>Actifs</th><th>Retirés</th></tr></thead><tbody>

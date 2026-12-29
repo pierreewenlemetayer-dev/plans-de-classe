@@ -2,7 +2,7 @@ use rusqlite::{backup::{Backup,StepResult}, Connection};
 use std::{error::Error, fs, path::Path, time::{Duration,Instant}};
 
 pub type StorageResult<T> = Result<T, Box<dyn Error>>;
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 pub const APPLICATION_ID: i64 = 0x50444331; // PDC1
 
 // Same definitions are used to migrate the live database and validate a backup.
@@ -11,6 +11,7 @@ pub fn apply_schema(conn:&Connection, from:i64, to:i64)->StorageResult<()> {
                         INSERT OR IGNORE INTO settings VALUES('dark',0);")?;
     if from<2 && to>=2 {conn.execute_batch(crate::classes::SCHEMA)?;}
     if from<3 && to>=3 {conn.execute_batch(crate::grouping::SCHEMA)?;}
+    if from<5 && to>=5 {conn.execute_batch(crate::rooms::SCHEMA)?;}
     if to>=4 {conn.pragma_update(None,"application_id",APPLICATION_ID)?;}
     conn.pragma_update(None,"user_version",to)?;
     Ok(())

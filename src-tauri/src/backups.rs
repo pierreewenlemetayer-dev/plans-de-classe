@@ -31,6 +31,7 @@ pub struct Preview {
     pub classes:Vec<PreviewClass>,
     pub groups:i64,
     pub relations:i64,
+    pub rooms:i64,
 }
 pub struct Prepared {
     pub connection:Connection,
@@ -153,6 +154,7 @@ fn validate(conn:&Connection,version:i64)->StorageResult<()>{
         check_names(conn,"students",false)?;
     }
     if version>=3{check_names(conn,"class_groups",true)?;}
+    if version>=5{crate::rooms::validate_all(conn)?;}
     Ok(())
 }
 
@@ -162,7 +164,8 @@ fn describe(conn:&Connection,source:String,version:i64)->StorageResult<Preview>{
     let rows=stmt.query_map([],|r|Ok(PreviewClass{name:r.get(0)?,active:r.get(1)?,retired:r.get(2)?}))?;
     Ok(Preview{source,schema_version:version,classes:rows.collect::<rusqlite::Result<Vec<_>>>()?,
         groups:conn.query_row("SELECT count(*) FROM class_groups",[],|r|r.get(0))?,
-        relations:conn.query_row("SELECT count(*) FROM student_relations",[],|r|r.get(0))?})
+        relations:conn.query_row("SELECT count(*) FROM student_relations",[],|r|r.get(0))?,
+        rooms:conn.query_row("SELECT count(*) FROM rooms",[],|r|r.get(0))?})
 }
 
 pub fn prepare(path:&Path)->StorageResult<Prepared>{

@@ -4,6 +4,7 @@
   import logo from './assets/logo.png';
   import Classes from './Classes.svelte';
   import Backups from './Backups.svelte';
+  import Rooms from './Rooms.svelte';
 
   const pages = ['Mes classes', 'Mes salles', 'Mes plans de classe'] as const;
   type Page = '' | typeof pages[number] | 'Paramètres';
@@ -81,7 +82,7 @@
       </div>
     </section>
   {:else}
-    <section class={["inner", page==="Mes classes"&&"wide"]}>
+    <section class={["inner", (page==="Mes classes"||page==="Mes salles")&&"wide",page==="Mes salles"&&"room-page"]}>
       <button class="back" onclick={() => navigate('')}>← Accueil</button>
       <h1 bind:this={heading} tabindex="-1">{page}</h1>
       {#if page === 'Paramètres'}
@@ -93,16 +94,18 @@
           </div></div>
           {#if ready}<Backups {report} {registerLeave} onRestore={value=>dark=value} onBusyChange={value=>backupBusy=value}/>{/if}
           <h2>À propos</h2>
-          <p>Version 0.5.0 — version de test</p>
+          <p>Version 0.6.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
         {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
+      {:else if page === 'Mes salles'}
+        {#if ready}<Rooms {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
       {:else}
         <div class="panel"><p>Cette rubrique sera disponible dans une prochaine version.</p></div>
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.5.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.6.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}
@@ -126,6 +129,7 @@
   .tile-icon svg{width:100%;height:100%}
   .inner{margin:38px auto auto;width:min(90%,720px);padding-bottom:32px}
   .inner.wide{width:min(96%,1440px);margin-top:22px}
+  .inner.room-page{margin-top:10px;padding-bottom:16px}.room-page h1{font-size:30px}.room-page .back{margin-bottom:5px}
   .back{padding:3px 0;margin-bottom:16px}
   .panel{border:1px solid var(--line);border-radius:12px;padding:26px;margin-top:24px;background:var(--surface)}
   h2{font-size:17px;margin:0 0 12px}.setting-row{display:flex;justify-content:space-between;align-items:center;padding-bottom:24px;margin-bottom:24px;border-bottom:1px solid var(--line)}

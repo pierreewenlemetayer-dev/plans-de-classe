@@ -5,6 +5,7 @@ mod classes;
 mod grouping;
 mod backups;
 mod lifecycle;
+mod rooms;
 use fs2::FileExt;
 use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
@@ -151,6 +152,30 @@ fn permanently_delete_class(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,Stri
     delete_permanently(&db,lifecycle::DeleteTarget::Class(id))
 }
 
+#[tauri::command]
+fn list_rooms(db:State<'_,Db>)->Result<Vec<rooms::Room>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    rooms::list_rooms(&conn).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn create_room(db:State<'_,Db>,name:String,layout:rooms::Layout)->Result<Mutation<rooms::Room>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let room=rooms::create_room(&mut conn,&name,layout).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,room))
+}
+#[tauri::command]
+fn save_room(db:State<'_,Db>,id:i64,name:String,layout:rooms::Layout)->Result<Mutation<rooms::Room>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let room=rooms::save_room(&mut conn,id,&name,layout).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,room))
+}
+#[tauri::command]
+fn delete_room(db:State<'_,Db>,id:i64)->Result<Mutation<()>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    rooms::delete_room(&conn,id).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 struct RestorePreview {
@@ -242,7 +267,7 @@ fn main() {
             app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

@@ -6,7 +6,7 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
-## Version 0.5.0 — Transferts et suppressions définitives
+## Version 0.6.0 — Éditeur de salles
 
 Version de test : accueil, thème clair/sombre mémorisé, création et renommage de 20 classes au maximum, liste des élèves, saisie manuelle ou import CSV/TSV avec prévisualisation, tri et recherche, sexe, placement, bavardage et placement seul, retrait et réintégration. Groupes avec appartenance multiple et sans duplication des fiches ; fiches individuelles et relations réciproques, avec avertissement de contradiction. La base SQLite est migrée avec sauvegarde préalable ; chaque modification actualise la sauvegarde du jour (sept copies quotidiennes maximum).
 
@@ -42,3 +42,7 @@ Sous macOS : `npm run tauri build -- --bundles dmg`. Les installateurs de test s
 ### Cycle de vie des élèves et des classes
 
 Depuis la fiche individuelle, transfert vers une autre classe sans changer l’identité, les caractéristiques ou le statut de retrait. Les anciennes appartenances aux groupes et les relations sont retirées. La suppression définitive d’un élève ou d’une classe exige une confirmation explicite ; elle élimine les données et références, purge toutes les copies internes anciennes avant validation et actualise la sauvegarde du jour. Les exports externes et les sauvegardes du système ne sont pas touchés ; il ne s’agit pas d’un effacement physique garanti. La base est verrouillée contre une seconde instance du logiciel à partir de cette version.
+
+### Éditeur de salles
+
+Salles indépendantes des classes, création libre ou à partir de rangées, U et îlots ; déplacement magnétique, rotation, sélection multiple et duplication de mobilier, places bloquées et zones de placement modifiables. Sauvegarde automatique après chaque action terminée. Les identifiants de mobilier restent stables. La détection automatique des zones est une première heuristique à affiner sur des salles réelles ; la géométrie des voisinages, l’annulation des actions et la génération des plans sont à venir.

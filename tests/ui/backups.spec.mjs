@@ -5,7 +5,7 @@ test.beforeEach(async({page})=>{
     let dark=false;
     const daily={id:'daily-2026-12-29.sqlite3',kind:'daily',modified:'2026-12-29T10:00:00+01:00',size:49152};
     const safety={id:'before-restore-20261229-100000-000000000.sqlite3',kind:'beforeRestore',modified:'2026-12-29T10:01:00+01:00',size:65536};
-    const ticket={ticket:42,preview:{source:daily.id,schemaVersion:3,classes:[{name:'6e Fictive',active:2,retired:1}],groups:1,relations:1}};
+    const ticket={ticket:42,preview:{source:daily.id,schemaVersion:3,classes:[{name:'6e Fictive',active:2,retired:1}],groups:1,relations:1,rooms:2}};
     let copies=[daily],pending=false;
     window.__pdcRestoreCalls=0;
     window.__TAURI_INTERNALS__={invoke:async(cmd,a={})=>{

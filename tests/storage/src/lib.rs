@@ -11,3 +11,6 @@ mod backups;
 
 #[path = "../../../src-tauri/src/lifecycle.rs"]
 mod lifecycle;
+
+#[path = "../../../src-tauri/src/rooms.rs"]
+mod rooms;
