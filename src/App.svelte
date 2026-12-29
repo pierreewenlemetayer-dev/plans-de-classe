@@ -1,21 +1,126 @@
 <script lang="ts">
-import { invoke } from '@tauri-apps/api/core';
-import { onMount } from 'svelte';
-let page=$state('');
-let dark=$state(false);
-let status=$state('Initialisation…');
-onMount(async()=>{try{dark=await invoke<boolean>('read_theme');status='Stockage local prêt';}catch{status='Stockage local indisponible';}});
-async function theme(){try{await invoke('write_theme',{dark:!dark});dark=!dark;}catch{status='Impossible d’enregistrer le thème';}}
+  import { invoke } from '@tauri-apps/api/core';
+  import { onMount, tick } from 'svelte';
+  import logo from './assets/logo.png';
+
+  const pages = ['Mes classes', 'Mes salles', 'Mes plans de classe'] as const;
+  type Page = '' | typeof pages[number] | 'Paramètres';
+  let page = $state<Page>('');
+  let dark = $state(false);
+  let ready = $state(false);
+  let busy = $state(false);
+  let status = $state('Initialisation du stockage…');
+  let error = $state(false);
+  let heading = $state<HTMLHeadingElement>();
+  onMount(async () => {
+    try {
+      dark = await invoke<boolean>('read_theme');
+      ready = true;
+      status = 'Données enregistrées localement';
+    } catch {
+      error = true;
+      status = 'Stockage local indisponible';
+    }
+  });
+  async function navigate(next: Page) {
+    page = next;
+    await tick();
+    heading?.focus();
+  }
+  async function setTheme(value: boolean) {
+    if (!ready || busy || value === dark) return;
+    busy = true;
+    error = false;
+    status = 'Enregistrement en cours…';
+    try {
+      const warning = await invoke<string | null>('write_theme', { dark: value });
+      dark = value;
+      error = warning !== null;
+      status = warning ?? 'Données enregistrées localement';
+    } catch {
+      error = true;
+      status = 'Impossible d’enregistrer le réglage';
+    } finally { busy = false; }
+  }
 </script>
-<main class:dark>
-<header><button onclick={()=>page=''}>Plans de classe</button><button aria-label="Paramètres" onclick={()=>page='Paramètres'}>⚙</button></header>
-{#if !page}
-<section><h1>Plans de classe</h1><p>Vos plans de classe en quelques clics</p><div class="tiles">{#each ['Mes classes','Mes salles','Mes plans de classe'] as item}<button onclick={()=>page=item}>{item}</button>{/each}</div></section>
-{:else}
-<section><h1>{page}</h1>{#if page==='Paramètres'}<button onclick={theme}>Thème {dark?'clair':'sombre'}</button>{:else}<p>Cette fonctionnalité sera disponible dans une prochaine version.</p>{/if}<p><button onclick={()=>page=''}>Retour à l’accueil</button></p></section>
-{/if}
-<footer>{status} · Version 0.1.0 — développement</footer>
+
+<main class={{ dark }}>
+  <header>
+    <button class="brand" onclick={() => navigate('')} title="Accueil">
+      <img src={logo} alt="" width="34" height="34" />
+      <span>Plans de classe</span>
+    </button>
+    <button class="gear" aria-label="Paramètres" title="Paramètres" onclick={() => navigate('Paramètres')}>⚙</button>
+  </header>
+  {#if page === ''}
+    <section class="home">
+      <h1 bind:this={heading} tabindex="-1">Plans de classe</h1>
+      <p class="subtitle">Vos plans de classe en quelques clics</p>
+      <div class="tiles">
+        {#each pages as item, i}
+          <button class="tile" onclick={() => navigate(item)}>
+            <span class="tile-icon" aria-hidden="true">
+              {#if i === 0}
+                <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="18" cy="15" r="6"/><path d="M6 38v-4a12 12 0 0 1 24 0v4M32 10a6 6 0 0 1 0 12m3 5a10 10 0 0 1 7 11"/></svg>
+              {:else if i === 1}
+                <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="7" y="12" width="34" height="15" rx="3"/><path d="M12 27v11m24-11v11M24 12v15"/><rect x="15" y="31" width="7" height="7" rx="2"/><rect x="26" y="31" width="7" height="7" rx="2"/></svg>
+              {:else}
+                <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M13 7h22"/><rect x="6" y="14" width="15" height="10" rx="2"/><rect x="27" y="14" width="15" height="10" rx="2"/><rect x="6" y="30" width="15" height="10" rx="2"/><rect x="27" y="30" width="15" height="10" rx="2"/></svg>
+              {/if}
+            </span>
+            <span>{item}</span>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {:else}
+    <section class="inner">
+      <button class="back" onclick={() => navigate('')}>← Accueil</button>
+      <h1 bind:this={heading} tabindex="-1">{page}</h1>
+      {#if page === 'Paramètres'}
+        <div class="panel">
+          <h2>Affichage</h2>
+          <div class="setting-row"><span>Thème</span><div class="segment">
+            <button disabled={!ready || busy} aria-pressed={!dark} onclick={() => setTheme(false)}>Clair</button>
+            <button disabled={!ready || busy} aria-pressed={dark} onclick={() => setTheme(true)}>Sombre</button>
+          </div></div>
+          <h2>À propos</h2>
+          <p>Version 0.1.0 — version de test</p>
+        </div>
+      {:else}
+        <div class="panel"><p>Cette rubrique sera disponible dans une prochaine version.</p></div>
+      {/if}
+    </section>
+  {/if}
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.1.0</span></footer>
 </main>
 <style>
-:global(body){margin:0;font-family:system-ui,sans-serif}main{--bg:#f3f5f8;--fg:#293b53;--panel:#e1e7ef;min-height:100vh;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}main.dark{--bg:#202733;--fg:#e2e8f0;--panel:#2c3747}header{display:flex;justify-content:space-between;padding:20px 30px}button{font:inherit;color:inherit;background:var(--panel);border:1px solid #8799af;border-radius:12px;padding:12px;cursor:pointer}section{text-align:center;margin:auto;width:min(90%,900px)}h1{font-size:36px}.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:40px 0}.tiles button{min-height:150px;font-size:20px;font-weight:600}footer{text-align:center;padding:20px;font-size:12px}@media(max-width:600px){.tiles{grid-template-columns:1fr}}
+  :global(*){box-sizing:border-box}
+  :global(body){margin:0;font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  main{--bg:#f3f5f8;--fg:#293b53;--muted:#60748a;--surface:#fff;--line:#d6dee9;--soft:#e1e7ef;--accent:#465e80;min-height:100vh;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+  main.dark{--bg:#202733;--fg:#e2e8f0;--muted:#a9b8cb;--surface:#2c3747;--line:#435167;--soft:#39495f;--accent:#b9cce6;color-scheme:dark}
+  header{display:flex;align-items:center;justify-content:space-between;padding:18px 32px;border-bottom:1px solid var(--line)}
+  button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 15px}
+  button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+  button:disabled{opacity:.5;cursor:default}
+  .brand,.gear,.back{display:flex;align-items:center;gap:12px;border:0;background:transparent;color:var(--accent);font-weight:600}
+  .brand{padding:0}.brand img{border-radius:8px}.gear{font-size:24px;padding:4px 10px}
+  .home{text-align:center;margin:auto;width:min(90%,880px);padding:40px 0}
+  h1{font-size:clamp(28px,4vw,40px);margin:0;font-weight:650;letter-spacing:-.7px}
+  h1:focus{outline:none}
+  .subtitle{color:var(--muted);font-size:17px;margin:6px 0 42px}
+  .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+  .tile{min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px 12px;border-radius:14px;font-weight:650;font-size:18px;transition:background .15s,border-color .15s}
+  .tile:hover{background:var(--soft);border-color:var(--accent)}
+  .tile-icon{background:var(--soft);border-radius:13px;width:62px;height:62px;padding:13px;color:var(--accent)}
+  .tile-icon svg{width:100%;height:100%}
+  .inner{margin:38px auto auto;width:min(90%,720px);padding-bottom:32px}
+  .back{padding:3px 0;margin-bottom:16px}
+  .panel{border:1px solid var(--line);border-radius:12px;padding:26px;margin-top:24px;background:var(--surface)}
+  h2{font-size:17px;margin:0 0 12px}.setting-row{display:flex;justify-content:space-between;align-items:center;padding-bottom:24px;margin-bottom:24px;border-bottom:1px solid var(--line)}
+  .segment{display:flex;gap:5px}.segment button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+  footer{display:flex;justify-content:space-between;gap:12px;padding:16px 32px;font-size:12px;color:var(--muted)}
+  .error{color:#b13e36}main.dark .error{color:#ffb1a7}
+  @media(max-width:650px){header,footer{padding:14px 18px}.tiles{gap:10px}.tile{min-height:144px;font-size:15px;padding:10px}.tile-icon{width:48px;height:48px;padding:9px}}
+  @media(prefers-reduced-motion:reduce){.tile{transition:none}}
 </style>

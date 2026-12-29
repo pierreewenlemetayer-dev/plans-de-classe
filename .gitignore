@@ -6,3 +6,8 @@ target/
 *.plcbackup
 .env
 .DS_Store
+src-tauri/icons/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
