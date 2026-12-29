@@ -37,7 +37,7 @@ pub struct Item{pub id:u32,pub kind:Kind,pub x:u16,pub y:u16,pub rotation:u8,pub
 pub struct Layout{pub width:u16,pub height:u16,pub next_item_id:u32,pub items:Vec<Item>}
 #[derive(Debug,Serialize)]
 #[serde(rename_all="camelCase")]
-pub struct Room{pub id:i64,pub name:String,pub layout:Layout}
+pub struct Room{pub id:i64,pub name:String,pub layout:Layout,pub can_undo:bool,pub can_redo:bool}
 impl Layout{
     pub fn validate(&self)->StorageResult<()>{
         if !(12..=80).contains(&self.width)||!(12..=80).contains(&self.height){return Err("Dimensions de salle invalides (12 à 80 cases).".into());}
@@ -64,7 +64,7 @@ fn room_rows(conn:&Connection)->StorageResult<Vec<Room>>{
     let mut result=Vec::new();
     while let Some(row)=rows.next()?{
         let id:i64=row.get(0)?;let name:String=row.get(1)?;let raw:String=row.get(2)?;
-        result.push(Room{id,name,layout:decode(&raw)?});
+        result.push(Room{id,name,layout:decode(&raw)?,can_undo:false,can_redo:false});
     }
     Ok(result)
 }
@@ -88,7 +88,7 @@ pub fn create_room(conn:&mut Connection,name:&str,layout:Layout)->StorageResult<
     if exists{return Err("Une salle porte déjà ce nom.".into());}
     tx.execute("INSERT INTO rooms(name,name_key,layout) VALUES(?1,?2,?3)",params![name,key,raw])?;
     let id=tx.last_insert_rowid();tx.commit()?;
-    Ok(Room{id,name,layout})
+    Ok(Room{id,name,layout,can_undo:false,can_redo:false})
 }
 pub fn save_room(conn:&mut Connection,id:i64,name:&str,layout:Layout)->StorageResult<Room>{
     let name=clean_name(name)?;layout.validate()?;
@@ -109,11 +109,61 @@ pub fn save_room(conn:&mut Connection,id:i64,name:&str,layout:Layout)->StorageRe
     if exists{return Err("Une autre salle porte déjà ce nom.".into());}
     tx.execute("UPDATE rooms SET name=?1,name_key=?2,layout=?3 WHERE id=?4",params![name,key,serde_json::to_string(&layout)?,id])?;
     tx.commit()?;
-    Ok(Room{id,name,layout})
+    Ok(Room{id,name,layout,can_undo:false,can_redo:false})
 }
 pub fn delete_room(conn:&Connection,id:i64)->StorageResult<()>{
     if conn.execute("DELETE FROM rooms WHERE id=?1",[id])?!=1{return Err("Salle introuvable.".into());}
     Ok(())
+}
+
+// Trusted, session-local edit history. Only snapshots actually saved by the
+// application can restore an old furniture identity; normal writes still reject reuse.
+const HISTORY_LIMIT:usize=50;
+#[derive(Default)]
+struct Timeline{undo:Vec<Layout>,redo:Vec<Layout>}
+#[derive(Default)]
+pub struct History{rooms:HashMap<i64,Timeline>}
+impl History{
+    pub fn clear(&mut self){self.rooms.clear();}
+    pub fn forget(&mut self,id:i64){self.rooms.remove(&id);}
+    pub fn annotate(&self,room:&mut Room){
+        if let Some(t)=self.rooms.get(&room.id){room.can_undo=!t.undo.is_empty();room.can_redo=!t.redo.is_empty();}
+    }
+    fn push(stack:&mut Vec<Layout>,layout:Layout){
+        if stack.len()>=HISTORY_LIMIT{stack.remove(0);}
+        stack.push(layout);
+    }
+    pub fn edit(&mut self,conn:&mut Connection,id:i64,name:&str,layout:Layout)->StorageResult<Room>{
+        let old=current_room(conn,id)?;
+        let mut saved=save_room(conn,id,name,layout)?;
+        if old.layout!=saved.layout{
+            let t=self.rooms.entry(id).or_default();
+            Self::push(&mut t.undo,old.layout);t.redo.clear();
+        }
+        self.annotate(&mut saved);
+        Ok(saved)
+    }
+    pub fn step(&mut self,conn:&mut Connection,id:i64,redo:bool)->StorageResult<Room>{
+        let old=current_room(conn,id)?;
+        let t=self.rooms.get_mut(&id).ok_or("Aucune manipulation à annuler ou rétablir.")?;
+        let source=if redo{&mut t.redo}else{&mut t.undo};
+        let mut target=source.last().cloned().ok_or("Aucune manipulation à annuler ou rétablir.")?;
+        // Never reuse an ID on a divergent editing branch, even after undoing an addition.
+        target.next_item_id=target.next_item_id.max(old.layout.next_item_id);
+        target.validate()?;
+        let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE rooms SET layout=?1 WHERE id=?2",params![serde_json::to_string(&target)?,id])?!=1{return Err("Salle introuvable.".into());}
+        tx.commit()?;
+        // Mutate the history only after commit; a disk error leaves it intact.
+        source.pop();
+        let other=if redo{&mut t.undo}else{&mut t.redo};
+        Self::push(other,old.layout);
+        Ok(Room{id,name:old.name,layout:target,can_undo:!t.undo.is_empty(),can_redo:!t.redo.is_empty()})
+    }
+}
+fn current_room(conn:&Connection,id:i64)->StorageResult<Room>{
+    let (name,raw):(String,String)=conn.query_row("SELECT name,layout FROM rooms WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or("Salle introuvable.")?;
+    Ok(Room{id,name,layout:decode(&raw)?,can_undo:false,can_redo:false})
 }
 
 #[cfg(test)]
@@ -124,6 +174,38 @@ mod tests{
         Item{id:1,kind:Kind::Board,x:12,y:1,rotation:0,seats:vec![]},
         Item{id:2,kind:Kind::Double,x:4,y:5,rotation:0,seats:vec![Seat{blocked:false,zone:Zone::First},Seat{blocked:true,zone:Zone::Auto}]}
     ]}}
+    #[test]
+    fn history_restores_identity_without_reusing_counter_or_renaming(){
+        let mut c=Connection::open_in_memory().unwrap();storage::apply_schema(&c,0,storage::SCHEMA_VERSION).unwrap();
+        let room=create_room(&mut c,"Salle",fixture()).unwrap();
+        let mut history=History::default();
+        let mut removed=room.layout.clone();removed.items.pop();
+        let saved=history.edit(&mut c,room.id,"Salle",removed).unwrap();assert!(saved.can_undo);
+        let restored=history.step(&mut c,room.id,false).unwrap();
+        assert_eq!(restored.layout,room.layout);assert!(restored.can_redo);
+        let again=history.step(&mut c,room.id,true).unwrap();assert_eq!(again.layout.items.len(),1);
+        let mut added=again.layout.clone();added.items.push(Item{id:3,kind:Kind::Single,x:2,y:2,rotation:0,seats:vec![Seat{blocked:false,zone:Zone::Auto}]});added.next_item_id=4;
+        history.edit(&mut c,room.id,"Salle renommée",added).unwrap();
+        let undo=history.step(&mut c,room.id,false).unwrap();assert_eq!(undo.layout.next_item_id,4);assert_eq!(undo.name,"Salle renommée");
+        let mut branch=undo.layout.clone();branch.items.push(Item{id:4,kind:Kind::Single,x:3,y:3,rotation:0,seats:vec![Seat{blocked:false,zone:Zone::Auto}]});branch.next_item_id=5;
+        let branch=history.edit(&mut c,room.id,"Salle renommée",branch).unwrap();assert!(!branch.can_redo);
+        assert!(history.step(&mut c,room.id,true).is_err());
+        assert_eq!(list_rooms(&c).unwrap()[0].layout,branch.layout);
+    }
+    #[test]
+    fn history_is_independent_and_failed_write_does_not_consume_action(){
+        let mut c=Connection::open_in_memory().unwrap();storage::apply_schema(&c,0,storage::SCHEMA_VERSION).unwrap();
+        let a=create_room(&mut c,"A",fixture()).unwrap();let b=create_room(&mut c,"B",fixture()).unwrap();
+        let mut h=History::default();let mut changed=a.layout.clone();changed.items[1].x+=1;
+        h.edit(&mut c,a.id,"A",changed.clone()).unwrap();
+        assert!(h.step(&mut c,b.id,false).is_err());
+        c.execute_batch("PRAGMA query_only=ON").unwrap();
+        assert!(h.step(&mut c,a.id,false).is_err());
+        c.execute_batch("PRAGMA query_only=OFF").unwrap();
+        assert_eq!(h.step(&mut c,a.id,false).unwrap().layout,a.layout);
+        h.clear();assert!(h.step(&mut c,a.id,true).is_err());
+        assert_eq!(current_room(&c,b.id).unwrap().layout,b.layout);
+    }
     #[test]
     fn stable_identifiers_round_trip_duplicate_and_delete(){
         let d=tempfile::tempdir().unwrap();let path=d.path().join("live.sqlite3");

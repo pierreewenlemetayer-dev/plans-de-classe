@@ -16,6 +16,7 @@ use tauri::{Manager, State};
 
 struct Db {
     connection: Mutex<Connection>,
+    room_history: Mutex<rooms::History>,
     _instance_lock: std::fs::File,
     backup_dir: PathBuf,
     app_dir: PathBuf,
@@ -155,7 +156,10 @@ fn permanently_delete_class(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,Stri
 #[tauri::command]
 fn list_rooms(db:State<'_,Db>)->Result<Vec<rooms::Room>,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
-    rooms::list_rooms(&conn).map_err(|e|e.to_string())
+    let history=db.room_history.lock().map_err(|e|e.to_string())?;
+    let mut list=rooms::list_rooms(&conn).map_err(|e|e.to_string())?;
+    for room in &mut list{history.annotate(room);}
+    Ok(list)
 }
 #[tauri::command]
 fn create_room(db:State<'_,Db>,name:String,layout:rooms::Layout)->Result<Mutation<rooms::Room>,String>{
@@ -166,14 +170,25 @@ fn create_room(db:State<'_,Db>,name:String,layout:rooms::Layout)->Result<Mutatio
 #[tauri::command]
 fn save_room(db:State<'_,Db>,id:i64,name:String,layout:rooms::Layout)->Result<Mutation<rooms::Room>,String>{
     let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
-    let room=rooms::save_room(&mut conn,id,&name,layout).map_err(|e|e.to_string())?;
+    let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
+    let room=history.edit(&mut conn,id,&name,layout).map_err(|e|e.to_string())?;
     Ok(saved(&db,&conn,room))
 }
 #[tauri::command]
 fn delete_room(db:State<'_,Db>,id:i64)->Result<Mutation<()>,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
     rooms::delete_room(&conn,id).map_err(|e|e.to_string())?;
+    history.forget(id);
     Ok(saved(&db,&conn,()))
+}
+
+#[tauri::command]
+fn step_room_history(db:State<'_,Db>,id:i64,redo:bool)->Result<Mutation<rooms::Room>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
+    let room=history.step(&mut conn,id,redo).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,room))
 }
 
 #[derive(Serialize)]
@@ -246,7 +261,9 @@ async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String
     };
     let dark=storage::read_theme(&prepared.connection).map_err(|e|e.to_string())?;
     let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
     let safety=backups::restore(&mut conn,&db.backup_dir,prepared).map_err(|e|e.to_string())?;
+    history.clear();
     *pending=None;
     let warning=storage::backup_daily(&conn,&db.backup_dir,chrono::Local::now().date_naive()).err()
         .map(|_|"Restauration réussie, mais la copie quotidienne n'a pas pu être actualisée.".to_string());
@@ -264,10 +281,10 @@ fn main() {
             let backup_dir = dir.join("sauvegardes");
             let mut conn = Connection::open(dir.join("plans-de-classe.sqlite3"))?;
             storage::initialize(&mut conn, &backup_dir)?;
-            app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
+            app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), room_history:Mutex::new(rooms::History::default()), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

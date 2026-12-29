@@ -62,3 +62,48 @@ test('chevauchement et redimensionnement : alerte, pas de troncature du mobilier
   assert.ok(overlapIds(next).has(tables[0].id));assert.ok(warnings(next).some(w=>w.includes('chevauchent')));
   assert.equal(resizeLayout(l,12,12),null);assert.ok(resizeLayout(l,40,40));assert.equal(resizeLayout(l,0,40),null);
 });
+
+test('voisinage des rangées : même table, allée, diagonale, place intermédiaire et colonne opposée',async()=>{
+  const {spatialSeats,neighborhood,neighborhoodOf}=await import('../src/rooms.ts');
+  const l=makeTemplate('doubleRows',3,3),tables=l.items.filter(i=>i.kind==='double');
+  const seats=spatialSeats(l),p=(table,seat)=>seats.find(s=>s.key===tables[table].id+':'+seat);
+  assert.equal(neighborhood(p(0,1),p(0,0)),'sameTable');
+  assert.equal(neighborhood(p(0,1),p(1,0)),'immediate'); // across aisle
+  assert.equal(neighborhood(p(0,1),p(4,0)),'immediate'); // across aisle and one rank
+  assert.equal(neighborhood(p(0,0),p(1,0)),'distant'); // one place in between
+  assert.equal(neighborhood(p(0,0),p(4,0)),'far'); // one place and rank
+  for(const table of [2,5,8])for(const index of [0,1])assert.equal(neighborhood(p(0,1),p(table,index)),'far');
+  for(const a of seats)for(const b of seats)assert.equal(neighborhood(a,b),neighborhood(b,a));
+  assert.equal(neighborhoodOf(l,p(0,0).key).size,seats.length-1);
+});
+test('rangées irrégulières et tableau sur le côté : deux bandes réelles et rangs stables',async()=>{
+  const {spatialSeats,newItem}=await import('../src/rooms.ts');
+  const l={width:40,height:30,nextItemId:6,items:[newItem(1,'board',38,10,1),newItem(2,'single',34,5),newItem(3,'single',33,12),newItem(4,'single',25,5),newItem(5,'single',14,5)]};
+  let seats=spatialSeats(l);assert.deepEqual(seats.map(s=>s.rank),[1,1,2,3]);
+  l.items[1].seats[0].blocked=true;seats=spatialSeats(l);assert.deepEqual(seats.map(s=>s.rank),[1,1,2,3]);
+  const z=effectiveZones(l);assert.equal(z.get('3:0'),'first');assert.equal(z.get('4:0'),'front');assert.equal(z.get('5:0'),'rest');
+  l.items[4].seats[0].zone='front';assert.equal(effectiveZones(l).get('5:0'),'front');
+  l.items.shift();assert.ok(spatialSeats(l).every(s=>s.rank===null));
+});
+test('binômes de tables simples : seulement deux voisines jointives sans ambiguïté',async()=>{
+  const {newItem,partnerKeys,spatialSeats,neighborhood}=await import('../src/rooms.ts');
+  const l={width:24,height:24,nextItemId:6,items:[newItem(1,'single',2,5),newItem(2,'single',4,5),newItem(3,'single',8,5),newItem(4,'double',10,10)]};
+  const pairs=partnerKeys(l);assert.equal(pairs.get('1:0'),'2:0');assert.equal(pairs.get('2:0'),'1:0');assert.equal(pairs.get('3:0'),undefined);assert.equal(pairs.get('4:0'),'4:1');
+  const seats=spatialSeats(l);assert.equal(neighborhood(seats[0],seats[1]),'immediate'); // separate furniture, equivalent partner
+  l.items.push(newItem(5,'single',6,5));assert.equal(partnerKeys(l).get('1:0'),undefined);
+  l.items=l.items.filter(i=>i.id!==5);l.items[1].rotation=2;assert.equal(partnerKeys(l).get('1:0'),undefined);
+});
+test('U et îlots : proximité locale, côtés opposés éloignés, rotation globale invariante',async()=>{
+  const {spatialSeats,neighborhood,partnerKeys}=await import('../src/rooms.ts');
+  for(const template of ['u','islands']){
+    const l=makeTemplate(template),seats=spatialSeats(l),byKey=new Map(seats.map(s=>[s.key,s]));
+    for(const a of seats)for(const b of seats){
+      assert.equal(neighborhood(a,b),neighborhood({...a,x:l.height-a.y,y:a.x},{...b,x:l.height-b.y,y:b.x}));
+    }
+    const pairs=partnerKeys(l);assert.equal(pairs.size,seats.length);
+    for(const [a,b] of pairs)assert.equal(neighborhood(byKey.get(a),byKey.get(b)),'sameTable');
+    assert.ok(seats.some(a=>seats.some(b=>a.itemId!==b.itemId&&neighborhood(a,b)==='immediate')));
+    assert.ok(seats.some(a=>seats.some(b=>neighborhood(a,b)==='far')));
+    assert.ok(seats.every(s=>s.rank!==null));
+  }
+});

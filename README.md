@@ -6,7 +6,7 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
-## Version 0.6.0 — Éditeur de salles
+## Version 0.7.0 — Géométrie des places et historique des manipulations
 
 Version de test : accueil, thème clair/sombre mémorisé, création et renommage de 20 classes au maximum, liste des élèves, saisie manuelle ou import CSV/TSV avec prévisualisation, tri et recherche, sexe, placement, bavardage et placement seul, retrait et réintégration. Groupes avec appartenance multiple et sans duplication des fiches ; fiches individuelles et relations réciproques, avec avertissement de contradiction. La base SQLite est migrée avec sauvegarde préalable ; chaque modification actualise la sauvegarde du jour (sept copies quotidiennes maximum).
 
@@ -45,4 +45,8 @@ Depuis la fiche individuelle, transfert vers une autre classe sans changer l’i
 
 ### Éditeur de salles
 
-Salles indépendantes des classes, création libre ou à partir de rangées, U et îlots ; déplacement magnétique, rotation, sélection multiple et duplication de mobilier, places bloquées et zones de placement modifiables. Sauvegarde automatique après chaque action terminée. Les identifiants de mobilier restent stables. La détection automatique des zones est une première heuristique à affiner sur des salles réelles ; la géométrie des voisinages, l’annulation des actions et la génération des plans sont à venir.
+Salles indépendantes des classes, création libre ou à partir de rangées, U et îlots ; déplacement magnétique, rotation, sélection multiple et duplication de mobilier, places bloquées et zones de placement modifiables. Sauvegarde automatique après chaque action terminée. Les identifiants de mobilier restent stables. La détection automatique des zones et la géométrie des voisinages restent à affiner sur des salles réelles ; la génération des plans est à venir.
+
+### Géométrie et annulation
+
+Les zones automatiques correspondent désormais aux deux premières bandes de places (tolérance d’une case), avec correction manuelle. Le voisinage symétrique différencie même table, immédiat (écarts par axe ≤5 et distance ≤6,5), plus distant (≤7,5) et suffisant au-delà. Les seuils restent à confronter à des salles réelles. Deux tables individuelles jointives, alignées et orientées de même façon forment un binôme uniquement si le rapprochement est non ambigu. Le panneau de place permet de visualiser son voisinage. Annulation/rétablissement des 50 dernières modifications géométriques par salle durant la session, y compris suppression de mobilier ; les identifiants restaurés ne peuvent pas être réattribués à un autre mobilier. La restauration d’une sauvegarde efface cet historique de session.

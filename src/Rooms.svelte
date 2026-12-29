@@ -2,7 +2,7 @@
   import {invoke} from '@tauri-apps/api/core';
   import {onMount} from 'svelte';
   import type {Mutation} from './roster';
-  import {type Room,type Layout,type Item,type Kind,type Zone,type EffectiveZone,type Template,kinds,zones,templates,size,makeTemplate,copyLayout,capacity,totalSeats,effectiveZones,seatPoint,overlapIds,warnings,moveSelection,rotateSelection,addFurniture,duplicateSelection,resizeLayout} from './rooms';
+  import {type Room,type Layout,type Item,type Kind,type Zone,type EffectiveZone,type Template,kinds,zones,templates,size,makeTemplate,copyLayout,capacity,totalSeats,effectiveZones,seatPoint,overlapIds,warnings,moveSelection,rotateSelection,addFurniture,duplicateSelection,resizeLayout,spatialSeats,neighborhoodOf,neighborhoodLabels,partnerKeys,type Neighborhood} from './rooms';
   let {report,registerLeave}:{report:(message:string,error:boolean)=>void;registerLeave:(guard:(()=>boolean)|null)=>void}=$props();
   let rooms=$state<Room[]>([]);
   let activeId=$state<number|null>(null);
@@ -27,6 +27,31 @@
   let width=$state(34);let height=$state(30);
   let grid=$state(true);
   let showZones=$state(true);
+  let reference=$state<string|null>(null);
+  let physicalSeats=$derived(layout?spatialSeats(layout):[]);
+  let inspected=$derived(physicalSeats.find(s=>s.key===reference));
+  let nearby=$derived(layout&&inspected?neighborhoodOf(layout,inspected.key):new Map<string,Neighborhood>());
+  let partners=$derived(layout?partnerKeys(layout):new Map<string,string>());
+  const neighborCode:Record<Neighborhood,string>={sameTable:'B',immediate:'I',distant:'P',far:'É'};
+  function relationLabel(key:string){return inspected&&key===inspected.key?'Place de référence':nearby.has(key)?neighborhoodLabels[nearby.get(key)!]:'';}
+  function stepHistory(redo:boolean){
+    if(!current||pending||drag||form||dimensions||!(redo?current.canRedo:current.canUndo))return;
+    void mutate<Room>('step_room_history',{id:current.id,redo},room=>{
+      put(room);ids=ids.filter(id=>room.layout.items.some(i=>i.id===id));reference=null;
+    });
+  }
+  function globalKeys(e:KeyboardEvent){
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.key.toLowerCase()!=='z')return;
+    const target=e.target as HTMLElement|null;
+    if(target?.closest('input,textarea,select,[contenteditable="true"]'))return;
+    e.preventDefault();stepHistory(e.shiftKey);
+  }
+  function seatLabel(i:Item,index:number){
+    const key=i.id+':'+index,s=i.seats[index];
+    if(s.blocked)return '×';
+    if(inspected)return key===inspected.key?'•':nearby.has(key)?neighborCode[nearby.get(key)!]:'';
+    return ids.includes(i.id)?String(index+1):showZones?zoneCode(zoneMap.get(key)??'rest'):'';
+  }
   let drag:{pointer:number;startX:number;startY:number;original:Layout;ids:number[];scaleX:number;scaleY:number;moved:boolean}|null=null;
   const collator=new Intl.Collator('fr',{numeric:true,sensitivity:'base'});
   const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -43,7 +68,7 @@
   function choose(id:number){
     if(pending||drag||activeId===id)return;
     if((form||dimensions)&&!window.confirm('Abandonner la saisie non validée ?'))return;
-    activeId=id;ids=[];preview=null;form=null;dimensions=false;error='';
+    activeId=id;ids=[];reference=null;preview=null;form=null;dimensions=false;error='';
   }
   async function mutate<T>(command:string,args:Record<string,unknown>,apply:(value:T)=>void){
     if(pending)return;
@@ -75,20 +100,20 @@
       void mutate<Room>('save_room',{id:current.id,name:label,layout:copyLayout(current.layout)},room=>{put(room);form=null;});
     }else{
       const l=form==='duplicate'&&current?copyLayout(current.layout):makeTemplate(template,rows,columns);
-      void mutate<Room>('create_room',{name:label,layout:l},room=>{put(room);ids=[];form=null;});
+      void mutate<Room>('create_room',{name:label,layout:l},room=>{put(room);ids=[];reference=null;form=null;});
     }
   }
   function deleteRoom(){
     if(!current||pending||drag)return;
     const id=current.id;
     if(!window.confirm('Supprimer définitivement la salle « '+current.name+' » ? Les autres salles et les classes seront conservées.'))return;
-    void mutate<null>('delete_room',{id},()=>{rooms=rooms.filter(r=>r.id!==id);activeId=rooms[0]?.id??null;ids=[];form=null;dimensions=false;});
+    void mutate<null>('delete_room',{id},()=>{rooms=rooms.filter(r=>r.id!==id);activeId=rooms[0]?.id??null;ids=[];reference=null;form=null;dimensions=false;});
   }
   function commit(l:Layout,nextIds=ids){
     if(!current||pending)return;
     if(JSON.stringify(l)===JSON.stringify(current.layout)){preview=null;return;}
     const validSelection=nextIds.filter(id=>l.items.some(i=>i.id===id));preview=l;
-    void mutate<Room>('save_room',{id:current.id,name:current.name,layout:copyLayout(l)},room=>{put(room);ids=validSelection;});
+    void mutate<Room>('save_room',{id:current.id,name:current.name,layout:copyLayout(l)},room=>{put(room);ids=validSelection;if(reference&&!room.layout.items.some(i=>i.seats.some((_,n)=>i.id+':'+n===reference)))reference=null;});
   }
   function add(kind:Kind){
     if(!layout||pending||drag)return;
@@ -164,6 +189,7 @@
   const zoneCode=(z:Zone)=>z==='first'?'1':z==='front'?'A':'';
 </script>
 
+<svelte:window onkeydown={globalKeys}/>
 <div class="workspace">
   <aside class="sidebar">
     <div class="sidebar-title"><h2>Salles</h2><button class="primary compact" disabled={pending||loading} onclick={()=>openForm('create')}>+ Nouvelle</button></div>
@@ -205,7 +231,7 @@
       </div>
       <div class="editor-tools">
         <div class="tools-group"><span class="tool-label">Ajouter</span>{#each Object.entries(kinds) as [key,label]}<button class="compact" disabled={pending} onclick={()=>add(key as Kind)}>+ {label}</button>{/each}</div>
-        <div class="tools-group"><span class="tool-label">Affichage</span><button class="compact" disabled={pending} onclick={openDimensions}>Dimensions</button><label class="check"><input type="checkbox" bind:checked={grid}/> Grille</label><label class="check"><input type="checkbox" bind:checked={showZones}/> Zones</label></div>
+        <div class="tools-group"><span class="tool-label">Édition</span><button class="compact" disabled={pending||!!form||dimensions||!current.canUndo} onclick={()=>stepHistory(false)} title="Ctrl/Cmd+Z">↶ Annuler</button><button class="compact" disabled={pending||!!form||dimensions||!current.canRedo} onclick={()=>stepHistory(true)} title="Ctrl/Cmd+Maj+Z">↷ Rétablir</button><span class="tool-label">Affichage</span><button class="compact" disabled={pending} onclick={openDimensions}>Dimensions</button><label class="check"><input type="checkbox" bind:checked={grid}/> Grille</label><label class="check"><input type="checkbox" bind:checked={showZones}/> Zones</label></div>
       </div>
       {#if dimensions}
         <form class="dimension-form" onsubmit={resize}>
@@ -224,14 +250,15 @@
                   onpointerdown={e=>pointerDown(e,i)} onclick={e=>{if(e.detail===0)selectItem(i.id,e.shiftKey||e.ctrlKey||e.metaKey);}} onkeydown={e=>keyFurniture(e,i.id)}>
                   {#if i.seats.length}
                     {#each i.seats as s,index}
-                      <span class={['seat',{blocked:s.blocked},showZones?(zoneMap.get(i.id+':'+index)??'rest'):'rest']} style={seatStyle(i,index)} aria-hidden="true" title={'Place '+(index+1)+' · '+zones[zoneMap.get(i.id+':'+index)??'rest']+(s.blocked?' · Bloquée':'')}>{ids.includes(i.id)?(index+1)+(s.blocked?'×':''):s.blocked?'×':showZones?zoneCode(zoneMap.get(i.id+':'+index)??'rest'):''}</span>
+                      <span class={['seat',{blocked:s.blocked,reference:inspected?.key===i.id+':'+index},inspected?(nearby.get(i.id+':'+index)??'rest'):showZones?(zoneMap.get(i.id+':'+index)??'rest'):'rest']} style={seatStyle(i,index)} aria-hidden="true" title={'Place '+(index+1)+' · '+(inspected?relationLabel(i.id+':'+index):zones[zoneMap.get(i.id+':'+index)??'rest'])+(s.blocked?' · Bloquée':'')}>{seatLabel(i,index)}</span>
                     {/each}
                   {:else}<span class="furniture-label">{i.kind==='board'?'Tableau':i.kind==='desk'?'Bureau':'Obstacle'}</span>{/if}
                 </button>
               {/each}
             </div>
           </div>
-          {#if showZones}<div class="legend"><span><i class="swatch first">1</i> Premier rang</span><span><i class="swatch front">A</i> Avant</span><span><i class="swatch rest"></i> Reste</span><span><i class="swatch blocked">×</i> Bloquée</span></div>{/if}
+          {#if inspected}<div class="legend" aria-label="Légende du voisinage"><span><i class="swatch reference">•</i> Référence</span>{#each Object.entries(neighborhoodLabels) as [key,label]}<span><i class={['swatch',key]}>{neighborCode[key as Neighborhood]}</i> {label}</span>{/each}<span><i class="swatch blocked">×</i> Bloquée</span><button class="compact" onclick={()=>reference=null}>Quitter le voisinage</button></div>
+          {:else if showZones}<div class="legend"><span><i class="swatch first">1</i> Premier rang</span><span><i class="swatch front">A</i> Avant</span><span><i class="swatch rest"></i> Reste</span><span><i class="swatch blocked">×</i> Bloquée</span></div>{/if}
           <p class="muted small">Glisse le mobilier pour le déplacer. Maj ou Ctrl/Cmd + clic pour sélectionner plusieurs éléments.</p>
         </div>
         <aside class="inspector">
@@ -242,9 +269,11 @@
             <div class="move-tools"><span class="small muted">Déplacer</span><button title="Déplacer à gauche" aria-label="Déplacer à gauche" disabled={pending} onclick={()=>move(-1,0)}>←</button><button title="Déplacer vers le haut" aria-label="Déplacer vers le haut" disabled={pending} onclick={()=>move(0,-1)}>↑</button><button title="Déplacer vers le bas" aria-label="Déplacer vers le bas" disabled={pending} onclick={()=>move(0,1)}>↓</button><button title="Déplacer à droite" aria-label="Déplacer à droite" disabled={pending} onclick={()=>move(1,0)}>→</button></div>
             {#if selected.length===1&&selected[0].seats.length}
               {#each selected[0].seats as s,index}
-                <div class="seat-settings"><strong>Place {index+1}</strong><label class="check"><input type="checkbox" checked={s.blocked} disabled={pending} onchange={e=>editSeat(selected[0],index,{blocked:e.currentTarget.checked})}/> Bloquée</label>
+                <div class="seat-settings"><strong>Place {index+1}</strong><button class="compact" disabled={pending} aria-label={'Voir le voisinage de la place '+(index+1)} aria-pressed={reference===selected[0].id+':'+index} onclick={()=>reference=reference===selected[0].id+':'+index?null:selected[0].id+':'+index}>{reference===selected[0].id+':'+index?'Voisinage affiché':'Voir le voisinage'}</button><label class="check"><input type="checkbox" checked={s.blocked} disabled={pending} onchange={e=>editSeat(selected[0],index,{blocked:e.currentTarget.checked})}/> Bloquée</label>
                   <label>Zone de la place {index+1}<select value={s.zone} disabled={pending} onchange={e=>editSeat(selected[0],index,{zone:e.currentTarget.value as Zone})}>{#each Object.entries(zones) as [key,label]}<option value={key}>{label}</option>{/each}</select></label>
                   {#if s.zone==='auto'}<span class="muted small">Zone calculée : {zones[zoneMap.get(selected[0].id+':'+index)??'rest']}</span>{/if}
+                  {#if physicalSeats.find(p=>p.key===selected[0].id+':'+index)?.rank}<span class="muted small">Rang géométrique : {physicalSeats.find(p=>p.key===selected[0].id+':'+index)?.rank}</span>{/if}
+                  {#if inspected?.key===selected[0].id+':'+index&&partners.has(inspected.key)}<span class="muted small">Binôme : table {partners.get(inspected.key)?.split(':')[0]}, place {Number(partners.get(inspected.key)?.split(':')[1])+1}</span>{/if}
                 </div>
               {/each}
             {/if}
@@ -275,6 +304,7 @@
   .canvas-scroll{overflow:auto;max-height:68vh;border:1px solid var(--line);border-radius:8px;background:var(--bg)}.canvas{position:relative;width:100%;margin-inline:auto;background-color:var(--surface);isolation:isolate;touch-action:none}.canvas.grid{background-image:linear-gradient(to right,var(--line) 1px,transparent 1px),linear-gradient(to bottom,var(--line) 1px,transparent 1px)}
   .furniture{position:absolute;display:flex;align-items:center;justify-content:center;min-width:0;padding:0;border:1.5px solid #72859c;background:#bac7d6;color:#293b53;border-radius:3px;touch-action:none;user-select:none;cursor:grab;overflow:hidden}.furniture:hover{background:#c9d4e0}.furniture:active{cursor:grabbing}.furniture.board{background:#465e80;color:white;border-color:#465e80}.furniture.desk{background:#899eb5}.furniture.obstacle{background:repeating-linear-gradient(45deg,#d0d5dc,#d0d5dc 5px,#b6bfca 5px,#b6bfca 8px)}.furniture.chosen{z-index:3;outline:2px solid #4086e2;outline-offset:1px}.furniture.collision{border:2px solid #bb4336}.furniture:disabled{opacity:1}.furniture-label{font-size:clamp(7px,1vw,12px);max-width:100%;overflow:hidden;text-overflow:clip}
   .seat{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;border-radius:3px;font-size:11px;font-weight:700;color:#293b53;border:1px solid #8494a8;pointer-events:none}.first{background:#c7e0f7;color:#263f60}.front{background:#e2ecf6;color:#293b53}.rest{background:#f1f3f6;color:#293b53}.blocked{background:#e7c7c3!important;color:#812d26!important}
+  .seat.reference,.swatch.reference{background:#465e80!important;color:white!important}.seat.sameTable,.swatch.sameTable{background:#b4d6fa;color:#1c3e69}.seat.immediate,.swatch.immediate{background:#c9e6d6;color:#214a37}.seat.distant,.swatch.distant{background:#f9e3b9;color:#754d14}.seat.far,.swatch.far{background:#f1f3f6;color:#394b60}
   .legend{font-size:11px;margin:8px 0}.legend span{display:flex;align-items:center;gap:4px}.swatch{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:3px;border:1px solid #8494a8;font-style:normal;font-weight:700}
   .inspector{padding:12px}.inspector-tools{display:grid;gap:6px;margin:10px 0}.inspector-tools button,.move-tools button{font-size:12px;padding:5px}.move-tools{gap:4px;margin:6px 0}.move-tools span{width:100%}.move-tools button{width:33px}.seat-settings{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}.seat-settings select{width:100%;font-size:12px}.warnings{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}.warnings ul{font-size:12px;padding-left:17px;margin:7px 0;color:var(--fg)}.warnings li{margin-bottom:5px}.ok{margin-top:16px;color:var(--muted)}.feedback{background:var(--soft);padding:10px;border-left:3px solid #b75a48;margin:0 0 12px;overflow-wrap:anywhere}
   @media(max-width:1150px){.workspace{grid-template-columns:165px minmax(0,1fr)}.editor-body{grid-template-columns:minmax(0,1fr) 185px}}

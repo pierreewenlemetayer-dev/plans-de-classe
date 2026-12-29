@@ -3,7 +3,7 @@ export type Zone='auto'|'first'|'front'|'rest';
 export type Seat={blocked:boolean;zone:Zone};
 export type Item={id:number;kind:Kind;x:number;y:number;rotation:number;seats:Seat[]};
 export type Layout={width:number;height:number;nextItemId:number;items:Item[]};
-export type Room={id:number;name:string;layout:Layout};
+export type Room={id:number;name:string;layout:Layout;canUndo:boolean;canRedo:boolean};
 export type Template='doubleRows'|'singleRows'|'u'|'islands'|'empty';
 export type EffectiveZone=Exclude<Zone,'auto'>;
 export const kinds:Record<Kind,string>={single:'Table simple',double:'Table double',board:'Tableau',desk:'Bureau du professeur',obstacle:'Obstacle'};
@@ -66,22 +66,67 @@ export function seatPoint(i:Item,index:number):[number,number]{
   const local=i.rotation===1?[h-y,x]:i.rotation===2?[w-x,h-y]:i.rotation===3?[y,w-x]:[x,y];
   return [i.x+local[0],i.y+local[1]];
 }
-// Initial auto-zone heuristic, deliberately correctable for non-row layouts.
-// Board nearest edge defines the front axis; blocked seats do not shift rows.
-export function effectiveZones(l:Layout):Map<string,EffectiveZone>{
-  const result=new Map<string,EffectiveZone>();
+// Board nearest edge defines the front axis; blocked seats remain physical
+// seats and do not change the rank of the others. Group depths within one cell
+// of the band start (not of the previous seat, which would chain staggered rows).
+export type SpatialSeat={key:string;itemId:number;index:number;x:number;y:number;blocked:boolean;zone:Zone;rank:number|null;depth:number|null};
+export type Neighborhood='sameTable'|'immediate'|'distant'|'far';
+export const neighborhoodLabels:Record<Neighborhood,string>={sameTable:'Même table',immediate:'Proximité immédiate',distant:'Proximité plus distante',far:'Éloignement suffisant'};
+export function spatialSeats(l:Layout):SpatialSeat[]{
   const board=l.items.filter(i=>i.kind==='board').sort((a,b)=>a.id-b.id)[0];
   const [bw,bh]=board?size('board',board.rotation):[0,0];
   const horizontal=board&&board.rotation%2===0;
   const center=board?(horizontal?board.y+bh/2:board.x+bw/2):0;
   const direction=center<(horizontal?l.height:l.width)/2?1:-1;
-  const seats=l.items.flatMap(i=>i.seats.map((s,index)=>{
-    const point=seatPoint(i,index);const depth=board?(horizontal?point[1]:point[0])*direction-center*direction:0;
-    return {key:i.id+':'+index,s,depth};
+  const seats:SpatialSeat[]=l.items.flatMap(i=>i.seats.map((s,index)=>{
+    const [x,y]=seatPoint(i,index);
+    return {key:i.id+':'+index,itemId:i.id,index,x,y,blocked:s.blocked,zone:s.zone,rank:null,depth:board?((horizontal?y:x)-center)*direction:null};
   }));
-  const first=seats.length?Math.min(...seats.map(s=>s.depth)):0;
-  for(const {key,s,depth} of seats)result.set(key,s.zone!=='auto'?s.zone:!board?'rest':depth-first<=1?'first':depth-first<=6?'front':'rest');
-  return result;
+  if(board){
+    let rank=0,anchor=-Infinity;
+    for(const seat of [...seats].sort((a,b)=>a.depth!-b.depth!||a.itemId-b.itemId||a.index-b.index)){
+      if(seat.depth!-anchor>1){rank++;anchor=seat.depth!;}
+      seat.rank=rank;
+    }
+  }
+  return seats;
+}
+export function effectiveZones(l:Layout):Map<string,EffectiveZone>{
+  return new Map(spatialSeats(l).map(s=>[s.key,s.zone!=='auto'?s.zone:s.rank===1?'first':s.rank===2?'front':'rest']));
+}
+// Calibrated against the default 2-cell seat pitch and 5-cell row pitch.
+// Adjacent aisle/row diagonals (4,5) are immediate; (6,5), with an
+// intervening place, is sufficiently far. Same table always takes precedence.
+export function neighborhood(a:SpatialSeat,b:SpatialSeat):Neighborhood{
+  if(a.itemId===b.itemId)return 'sameTable';
+  const dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);
+  if(Math.max(dx,dy)<=5&&dx*dx+dy*dy<=42.25)return 'immediate';
+  if(dx*dx+dy*dy<=56.25)return 'distant';
+  return 'far';
+}
+// Unambiguous individual tables touching side by side, with identical facing,
+// can form a binôme. Across an aisle or in a chain of three, never invent a pair.
+export function partnerKeys(l:Layout):Map<string,string>{
+  const pairs=new Map<string,string>();
+  for(const i of l.items)if(i.kind==='double'){
+    pairs.set(i.id+':0',i.id+':1');pairs.set(i.id+':1',i.id+':0');
+  }
+  const singles=l.items.filter(i=>i.kind==='single');
+  const adjacency=new Map<number,number[]>();
+  for(const i of singles){
+    const peers=singles.filter(j=>j.id!==i.id&&j.rotation===i.rotation&&
+      (i.rotation%2===0?i.y===j.y&&Math.abs(i.x-j.x)===2:i.x===j.x&&Math.abs(i.y-j.y)===2));
+    adjacency.set(i.id,peers.map(j=>j.id));
+  }
+  for(const i of singles){
+    const p=adjacency.get(i.id)!;
+    if(p.length===1&&adjacency.get(p[0])?.length===1)pairs.set(i.id+':0',p[0]+':0');
+  }
+  return pairs;
+}
+export function neighborhoodOf(l:Layout,key:string):Map<string,Neighborhood>{
+  const seats=spatialSeats(l),reference=seats.find(s=>s.key===key);
+  return new Map(reference?seats.filter(s=>s.key!==key).map(s=>[s.key,neighborhood(reference,s)]):[]);
 }
 export function moveSelection(l:Layout,ids:readonly number[],dx:number,dy:number):Layout{
   const selected=l.items.filter(i=>ids.includes(i.id));
