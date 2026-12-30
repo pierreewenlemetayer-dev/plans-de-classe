@@ -1,6 +1,6 @@
 {
   "productName": "Plans de classe",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "identifier": "fr.plansdeclasse.app",
   "build": {
     "beforeDevCommand": "npm run dev",
