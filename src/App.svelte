@@ -95,7 +95,7 @@
           </div></div>
           {#if ready}<Backups {report} {registerLeave} onRestore={value=>dark=value} onBusyChange={value=>backupBusy=value}/>{/if}
           <h2>À propos</h2>
-          <p>Version 0.10.0 — version de test</p>
+          <p>Version 0.11.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
         {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
@@ -106,7 +106,7 @@
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.10.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.11.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}

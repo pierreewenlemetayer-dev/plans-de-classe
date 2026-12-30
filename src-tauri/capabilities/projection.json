@@ -1,0 +1,6 @@
+{
+  "identifier": "projection",
+  "description": "Fenêtre de projection distincte",
+  "windows": ["projection"],
+  "permissions": ["core:default"]
+}

@@ -17,3 +17,6 @@ mod rooms;
 
 #[path = "../../../src-tauri/src/plans.rs"]
 mod plans;
+
+#[path = "../../../src-tauri/src/documents.rs"]
+mod documents;

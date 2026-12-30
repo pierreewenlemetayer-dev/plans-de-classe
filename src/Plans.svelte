@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Documents from './Documents.svelte';
+  import type {DocumentSource} from './documents';
   import {invoke} from '@tauri-apps/api/core';
   import {onMount} from 'svelte';
   import type {ClassSummary,Group,Relation,Mutation,Student} from './roster';
@@ -33,6 +35,16 @@
   function historyOf(p:Plan):HistoryPlan{return {id:p.id,classId:p.classId,groupId:p.groupId,roomId:p.roomId,name:p.name,validatedAt:p.validatedAt!,layout:p.layout,entries:p.entries};}
 
 
+  let documents=$state<DocumentSource[]>([]);
+  function documentSource(p:Plan):DocumentSource{return {plan:p,className:classes.find(c=>c.id===p.classId)?.name??'Classe',roomName:roomName(p.roomId),groupName:p.groupId===null?'':groupName(p.groupId)};}
+  async function openDocuments(all=false){
+    if(pending||calculating)return;
+    pending=true;error='';
+    try{
+      if(all){const plans=await Promise.all(classHistory.map(h=>invoke<Plan>('get_plan',{id:h.id})));documents=plans.filter(p=>p.validatedAt).map(documentSource);}
+      else if(plan)documents=[documentSource(copy(plan))];
+    }catch(e){error=err(e);}finally{pending=false;}
+  }
   let scopeReady=$state(false),pending=$state(false),loading=$state(true),error=$state(''),notice=$state('');
   let selected=$state<number|null>(null),dragging=$state<number|null>(null);
   let undo=$state<Draft[]>([]),redo=$state<Draft[]>([]);
@@ -62,8 +74,8 @@
   const err=(e:unknown)=>e instanceof Error?e.message:String(e);
   const titleOf=(id:number)=>names.get(id)??'Élève';
   function summaryOf(p:Plan):PlanSummary{const {id,classId,groupId,roomId,number,name,createdAt,validatedAt}=p;return {id,classId,groupId,roomId,number,name,createdAt,validatedAt};}
-  function put(p:Plan){plan=p;if(p.validatedAt)classHistory=orderedHistory([historyOf(p),...classHistory.filter(h=>h.id!==p.id)]);summaries=[summaryOf(p),...summaries.filter(s=>s.id!==p.id)].sort((a,b)=>b.number-a.number);nameInput=p.name;}
-  function resetEditor(){plan=null;referenceId=0;selected=null;dragging=null;undo=[];redo=[];lastResult=null;progress=null;display='names';showDetails=false;error='';notice='';}
+  function put(p:Plan){documents=[];plan=p;if(p.validatedAt)classHistory=orderedHistory([historyOf(p),...classHistory.filter(h=>h.id!==p.id)]);summaries=[summaryOf(p),...summaries.filter(s=>s.id!==p.id)].sort((a,b)=>b.number-a.number);nameInput=p.name;}
+  function resetEditor(){documents=[];plan=null;referenceId=0;selected=null;dragging=null;undo=[];redo=[];lastResult=null;progress=null;display='names';showDetails=false;error='';notice='';}
   function leave(){if(pending||calculating){error='Attends la fin du calcul ou de l’enregistrement avant de quitter.';return false;}if(plan&&nameInput!==plan.name&&!window.confirm('Abandonner le nom non enregistré ?'))return false;return true;}
   onMount(()=>{
     registerLeave(leave);
@@ -203,6 +215,7 @@
   {#if historyOpen}
     <section class="history-panel" aria-label="Historique de la classe">
       <h2>Historique · {activeClass?.name??''}</h2>
+      <button disabled={pending||calculating||!classHistory.length} onclick={()=>openDocuments(true)}>Imprimer plusieurs plans</button>
       <label>Élève <select aria-label="Élève de l’historique" bind:value={historyPupil}><option value={0}>Tous les plans validés</option>{#each classStudents as student (student.id)}<option value={student.id}>{historicalName(student.id)}{student.active?'':' (retiré)'}</option>{/each}</select></label>
       {#if individual}
         <p>{individual.rows.length} plan(s) · {individual.placed} placement(s) · {individual.distinctSeats} place(s) distincte(s) · {individual.distinctPartners} binôme(s) distinct(s)</p>
@@ -221,11 +234,13 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+  {#if documents.length}<Documents sources={documents} close={()=>documents=[]}/>{/if}
   {#if plan}
     <section class="workspace">
       <div class="toolbar">
         {#if plan.validatedAt}<h2>{plan.name} · Validé</h2>{:else}<form onsubmit={e=>{e.preventDefault();rename();}}><input aria-label="Nom du plan" maxlength="200" bind:value={nameInput} disabled={!editable}/><button disabled={!editable||!nameInput.trim()||nameInput===plan.name}>Renommer</button></form>{/if}
         <div class="tools">
+          <button disabled={pending||calculating} onclick={()=>openDocuments()}>Imprimer / exporter / projeter</button>
           <button disabled={pending||calculating} onclick={()=>create(plan!.id)}>Dupliquer</button>
           <button disabled={pending||calculating} onclick={remove}>Supprimer</button>
           {#if !plan.validatedAt}

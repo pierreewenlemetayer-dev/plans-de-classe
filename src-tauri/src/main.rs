@@ -7,6 +7,7 @@ mod backups;
 mod lifecycle;
 mod rooms;
 mod plans;
+mod documents;
 use fs2::FileExt;
 use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
@@ -315,6 +316,63 @@ async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String
     Ok(RestoreResult{dark,safety,warning})
 }
 
+
+// Only the sanitized public drawing crosses into the projection window.
+// No database access is involved in refreshing this snapshot.
+#[derive(Default)]
+struct Projection { scene: Mutex<Option<serde_json::Value>> }
+
+#[tauri::command]
+async fn export_document(app:tauri::AppHandle,window:tauri::WebviewWindow,format:String,suggestion:String,bytes:Vec<u8>)->Result<Option<String>,String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    documents::validate(&format,&bytes)?;
+    let chosen=app.dialog().file().set_title("Enregistrer le document").set_file_name(suggestion)
+        .add_filter(if format=="pdf"{"Document PDF"}else{"Image PNG"},&[format.as_str()]).blocking_save_file();
+    let Some(chosen)=chosen else{return Ok(None);};
+    let path=chosen.into_path().map_err(|e|e.to_string())?;
+    let path=documents::save(&path,&format,&bytes)?;
+    Ok(Some(path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn open_projection(app:tauri::AppHandle,window:tauri::WebviewWindow,state:State<'_,Projection>,scene:serde_json::Value)->Result<(),String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    if scene.to_string().len()>2_000_000||scene.get("elements").and_then(|v|v.as_array()).is_none(){
+        return Err("Dessin de projection invalide.".into());
+    }
+    *state.scene.lock().map_err(|e|e.to_string())?=Some(scene);
+    if app.get_webview_window("projection").is_none(){
+        let secondary=window.current_monitor().ok().flatten().and_then(|current|
+            window.available_monitors().ok().and_then(|monitors|monitors.into_iter().find(|m|m.position()!=current.position())));
+        let result=tauri::WebviewWindowBuilder::new(&app,"projection",tauri::WebviewUrl::App("index.html".into()))
+            .title("Projection — Plans de classe").visible(false).build();
+        match result{
+            Ok(projector)=>{
+                if let Some(monitor)=secondary{
+                    let pos=*monitor.position();
+                    if let Err(e)=projector.set_position(pos){let _=projector.close();return Err(format!("Impossible de déplacer la projection : {e}"));}
+                }
+                if let Err(e)=projector.show().and_then(|_|projector.set_fullscreen(true)){
+                    let _=projector.close();return Err(format!("Impossible d’ouvrir la projection : {e}"));
+                }
+            },
+            Err(e)=>{*state.scene.lock().map_err(|e|e.to_string())?=None;return Err(e.to_string());}
+        }
+    }
+    Ok(())
+}
+#[tauri::command]
+fn read_projection(window:tauri::WebviewWindow,state:State<'_,Projection>)->Result<Option<serde_json::Value>,String>{
+    if window.label()!="projection"{return Err("Commande réservée à la projection.".into());}
+    Ok(state.scene.lock().map_err(|e|e.to_string())?.clone())
+}
+#[tauri::command]
+async fn close_projection(window:tauri::WebviewWindow,state:State<'_,Projection>)->Result<(),String>{
+    if window.label()!="projection"{return Err("Commande réservée à la projection.".into());}
+    *state.scene.lock().map_err(|e|e.to_string())?=None;
+    window.close().map_err(|e|e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -329,7 +387,14 @@ fn main() {
             app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), room_history:Mutex::new(rooms::History::default()), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, list_plan_history, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .manage(Projection::default())
+        .on_window_event(|window,event|{
+            if matches!(event,tauri::WindowEvent::Destroyed){
+                if window.label()=="projection"{let state=window.state::<Projection>();if let Ok(mut scene)=state.scene.lock(){*scene=None;};}
+                if window.label()=="main"{if let Some(projection)=window.app_handle().get_webview_window("projection"){let _=projection.close();}}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![export_document, open_projection, read_projection, close_projection, read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, list_plan_history, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

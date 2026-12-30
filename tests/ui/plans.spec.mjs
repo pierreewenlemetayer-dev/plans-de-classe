@@ -13,6 +13,10 @@ test.beforeEach(async({page})=>{
     window.__pdcPlans=()=>clone(plans);
     window.__TAURI_INTERNALS__={invoke:async(cmd,a={})=>{
       if(cmd==='read_theme')return false;
+      if(cmd==='export_document'){window.__pdcExport=clone(a);return a.suggestion;}
+      if(cmd==='open_projection'){window.__pdcProjection=clone(a.scene);return null;}
+      if(cmd==='read_projection')return window.__pdcProjection??null;
+      if(cmd==='close_projection'){window.__pdcProjection=null;return null;}
       if(cmd==='list_classes')return [{id:1,name:'6e Fictive',activeCount:4}];
       if(cmd==='list_rooms')return [{id:1,name:'204',layout:clone(layout),canUndo:false,canRedo:false},{id:2,name:'306',layout:clone(otherLayout),canUndo:false,canRedo:false}];
       if(cmd==='list_groups')return [{id:2,classId:1,name:'Groupe 1',memberIds:[1,2]}];
@@ -144,4 +148,75 @@ test('historique validé, renouvellement et référence dans une deuxième salle
  await expect(page.getByRole('heading',{name:'P1 · Validé'})).toBeVisible();
  await expect(page.getByLabel('Salle',{exact:true})).toHaveValue('1');
  expect(errors).toEqual([]);
+});
+
+test('impression et exports : aperçu, PDF vectoriel, PNG, projection publique et impression groupée',async({page},testInfo)=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Mes plans de classe',exact:true}).click();
+ await page.getByRole('button',{name:'Nouveau plan',exact:true}).click();
+ await page.getByRole('button',{name:'Générer le plan',exact:true}).click();
+ await expect(page.getByText('4 / 4 élèves placés')).toBeVisible();
+ await page.getByRole('button',{name:'Valider le plan',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'P1 · Validé'})).toBeVisible();
+ await page.getByRole('button',{name:'Imprimer / exporter / projeter',exact:true}).click();
+ const panel=page.getByRole('region',{name:'Impression et export'});
+ await expect(panel.getByRole('button',{name:'Exporter PDF'})).toBeEnabled();
+ const preview=panel.getByLabel('Aperçu des pages');
+ await expect(preview).toContainText('Alice');
+ await expect(preview).not.toContainText('B1');
+ await panel.getByRole('button',{name:'Exporter PDF'}).click();
+ await expect(panel.getByRole('status')).toContainText('Fichier enregistré');
+ const pdf=await page.evaluate(()=>window.__pdcExport);
+ expect(pdf.format).toBe('pdf');expect(Buffer.from(pdf.bytes).subarray(0,5).toString()).toBe('%PDF-');
+ const fs=await import('node:fs/promises');
+ await fs.writeFile(testInfo.outputPath('plan.pdf'),Buffer.from(pdf.bytes));
+ await panel.getByRole('button',{name:'Exporter PNG'}).click();
+ await expect.poll(()=>page.evaluate(()=>window.__pdcExport.format)).toBe('png');
+ const png=await page.evaluate(()=>window.__pdcExport);
+ expect(Buffer.from(png.bytes).subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');
+ await fs.writeFile(testInfo.outputPath('plan.png'),Buffer.from(png.bytes));
+ await panel.getByLabel('Inclure les caractéristiques').check();
+ await expect(preview).toContainText('Document confidentiel');
+ await panel.getByRole('button',{name:'Projeter / actualiser'}).click();
+ const snap=await page.evaluate(()=>window.__pdcProjection);
+ expect(JSON.stringify(snap)).toContain('Alice');
+ expect(JSON.stringify(snap)).not.toMatch(/confidentiel|first_required|1R!|locked|studentId|Banc/);
+ await panel.getByLabel('Inclure les caractéristiques').uncheck();
+ await page.evaluate(()=>{window.print=()=>{window.__pdcPrinted=true;};});
+ await panel.getByRole('button',{name:'Imprimer',exact:true}).click();
+ expect(await page.evaluate(()=>window.__pdcPrinted)).toBe(true);
+ await page.emulateMedia({media:'print'});
+ await expect(page.locator('.pdc-print-root')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Mes plans de classe'})).toBeHidden();
+ await page.pdf({path:testInfo.outputPath('impression.pdf'),preferCSSPageSize:true,printBackground:true});
+ await page.emulateMedia({media:'screen'});await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+ await expect(page.locator('.pdc-print-root')).toHaveCount(0);
+ await panel.getByRole('button',{name:'Fermer'}).click();
+ await page.getByRole('button',{name:'Dupliquer',exact:true}).click();
+ await page.getByRole('button',{name:'Valider le plan',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'P2 · Validé'})).toBeVisible();
+ await page.getByRole('button',{name:'Historique',exact:true}).click();
+ await page.getByRole('button',{name:'Imprimer plusieurs plans'}).click();
+ await panel.getByLabel('Plans par feuille').selectOption('2');
+ await expect(preview.locator('svg')).toHaveCount(1);
+ await expect(preview).toContainText('P1');
+ await expect(preview).toContainText('P2');
+ expect(errors).toEqual([]);
+});
+
+test('fenêtre de projection : snapshot seul, actualisation explicite, sortie Échap',async({page})=>{
+ await page.addInitScript(()=>{
+   const original=window.__TAURI_INTERNALS__;
+   // The mock data is in this window only, as if supplied by the native snapshot command.
+   window.__pdcProjection={width:10,height:10,elements:[{kind:'text',x:5,y:5,w:8,h:1,size:.8,value:'Élève fictif',fill:'#17202a'}]};
+   window.__TAURI_INTERNALS__={invoke:(cmd,args)=>original.invoke(cmd,args)};
+ });
+ await page.goto('/#projection');
+ await expect(page.getByText('Élève fictif',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button')).toHaveCount(0);
+ await expect(page.getByText('Mes classes',{exact:true})).toHaveCount(0);
+ await page.evaluate(()=>window.__pdcProjection.elements[0].value='Éléonore fictive');
+ await expect(page.getByText('Éléonore fictive',{exact:true})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(page.getByText('Éléonore fictive',{exact:true})).toHaveCount(0);
 });
