@@ -304,7 +304,8 @@ mod tests{
         let new_class=classes::create_class(&mut c,"Classe A").unwrap();
         assert!(new_class>a);
         classes::add_students(&mut c,new_class,vec![classes::StudentName{last_name:"Nouveau".into(),first_name:"Élève".into()}]).unwrap();
-        assert!(classes::list_students(&c,new_class).unwrap()[0].id>p);
+        let new_pupil:i64=c.query_row("SELECT id FROM students WHERE class_id=?1",[new_class],|r|r.get(0)).unwrap();
+        assert!(new_pupil>p);
         assert!(plans::history(&c,new_class).unwrap().is_empty());
         assert_eq!(plans::create(&mut c,new_class,None,room,None).unwrap().summary.name,"P1");
         drop(c);
