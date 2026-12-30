@@ -1,20 +1,21 @@
 import {effectiveZones,neighborhood,overlapIds,partnerKeys,spatialSeats,within,type Layout,type SpatialSeat,type EffectiveZone} from './rooms.ts';
 import type {Student,Relation,Strength} from './roster.ts';
+import {compileHistory,type HistoryContext,type HistoryCosts} from './history.ts';
 
 /** Pure local engine: no database, DOM, or network. A seat ID is scoped to its room. */
 export type PlacementStudent=Pick<Student,'id'|'active'|'sex'|'placement'|'talk'|'solo'>;
 export type Entry={studentId:number;seatKey:string|null};
 export type Lock={studentId:number;seatKey:string};
-export type Settings={occupation:'spread'|'front';talkative:boolean;mixedPairs:boolean;generalMix:boolean};
-export const defaultSettings:Settings={occupation:'spread',talkative:true,mixedPairs:false,generalMix:false};
-export type PlacementInput={layout:Layout;students:PlacementStudent[];relations:Relation[];settings?:Partial<Settings>;locks?:Lock[];allowPartial?:boolean;previousProposal?:Entry[]};
+export type Settings={occupation:'spread'|'front';talkative:boolean;mixedPairs:boolean;generalMix:boolean;renewal:boolean};
+export const defaultSettings:Settings={occupation:'spread',talkative:true,mixedPairs:false,generalMix:false,renewal:true};
+export type PlacementInput={layout:Layout;students:PlacementStudent[];relations:Relation[];settings?:Partial<Settings>;locks?:Lock[];allowPartial?:boolean;previousProposal?:Entry[];history?:HistoryContext};
 export type IssueCode='first'|'front'|'solo'|'avoid_pair'|'avoid_near'|'pair';
 export type Issue={code:IssueCode;strength:Strength;studentIds:number[];status:'violated'|'unassessed';reason:string};
 export type Proof={code:'firstCapacity'|'frontCapacity'|'soloCapacity'|'pairCapacity'|'requiredCapacity'|'contradiction'|'multiplePartners'|'noPair'|'locked'|'exhaustive';studentIds:number[];message:string};
 export type Counts={total:number;satisfied:number;violated:number;unassessed:number};
 export type Report={count:number;placed:number;capacity:number;free:number;unplaced:number[];required:Counts;preferred:Counts;issues:Issue[];talkativePairs:number;mixedPairs:number;sameSexPairs:number;warnings:string[]};
 /** Smaller is better, lexicographically. No lower-tier benefit can outweigh an earlier tier. */
-export type Score=readonly [unplaced:number,required:number,requiredGap:number,preferred:number,preferredGap:number,talk:number,mix:number,generalMix:number,occupation:number,repeat:number];
+export type Score=readonly [unplaced:number,required:number,requiredGap:number,preferred:number,preferredGap:number,talk:number,referencePairs:number,referenceNeighbors:number,referenceDepth:number,referenceLateral:number,referenceSide:number,mix:number,generalMix:number,occupation:number,history:number,repeat:number];
 export type SearchState='searching'|'complete'|'cancelled'|'timeLimit'|'evaluationLimit';
 export type PlacementResult={entries:Entry[];report:Report;score:Score;feasibility:'satisfied'|'provenImpossible'|'notFound';proofs:Proof[];optimal:boolean;state:SearchState;method:'exact'|'heuristic';evaluations:number;feasibilityNodes:number;elapsedMs:number;seed:number};
 export type SearchOptions={seed?:number;timeMs?:number;maxEvaluations?:number;exactLimit?:number;batchSize?:number;shouldCancel?:()=>boolean};
@@ -29,7 +30,7 @@ type Compiled={
   locks:number[];unlocked:number[];lockedSeats:Set<number>;previous:number[];previousPartner:number[];
   partners:Int32Array;near:Uint8Array;firstGap:number[];frontGap:number[];rankGroup:number[];xGroup:number[];yGroup:number[];
   rankCapacity:number[];xCapacity:number[];yCapacity:number[];frontCost:number[];warnings:string[];proofs:Proof[];
-  indexOf:Map<number,number>;seatOf:Map<string,number>;talk:number[];sex:number[];
+  indexOf:Map<number,number>;seatOf:Map<string,number>;talk:number[];sex:number[];history:HistoryCosts;
 };
 const valid=(value:string,options:readonly string[])=>options.includes(value);
 function fail(code:PlacementError['code'],message:string):never{throw new PlacementError(code,message);}
@@ -49,7 +50,7 @@ function compile(input:PlacementInput):Compiled{
   }
   if(overlapIds(l).size)fail('layout','Des éléments se chevauchent. Corrige la configuration de la salle avant de générer.');
   const settings={...defaultSettings,...input.settings};
-  if(!valid(settings.occupation,['front','spread'])||[settings.talkative,settings.mixedPairs,settings.generalMix].some(v=>typeof v!=='boolean'))fail('settings','Réglages de génération invalides.');
+  if(!valid(settings.occupation,['front','spread'])||[settings.talkative,settings.mixedPairs,settings.generalMix,settings.renewal].some(v=>typeof v!=='boolean'))fail('settings','Réglages de génération invalides.');
   const students=input.students.filter(s=>s.active).slice().sort((a,b)=>a.id-b.id);
   if(!students.length)fail('students','Aucun élève actif à placer.');
   const indexOf=new Map<number,number>();
@@ -113,7 +114,8 @@ function compile(input:PlacementInput):Compiled{
     if(i!==undefined&&j!==undefined&&previous[i]<0&&!previousOwners.has(j)){previous[i]=j;previousOwners.set(j,i);}
   }
   const previousPartner=previous.map(j=>j<0?-1:previousOwners.get(partners[j])??-1);
-  const c:Compiled={students,seats,zone,settings,rules,locks,unlocked,lockedSeats,previous,previousPartner,partners,near,firstGap,frontGap,rankGroup:ranks.indices,xGroup:xs.indices,yGroup:ys.indices,rankCapacity:ranks.counts,xCapacity:xs.counts,yCapacity:ys.counts,frontCost,warnings,proofs:[],indexOf,seatOf,talk:students.map(s=>s.talk==='very_high'?2:s.talk==='high'?1:0),sex:students.map(s=>s.sex==='boy'?1:s.sex==='girl'?2:0)};
+  const history=compileHistory(input.history,settings.renewal,students,l,seats);
+  const c:Compiled={history,students,seats,zone,settings,rules,locks,unlocked,lockedSeats,previous,previousPartner,partners,near,firstGap,frontGap,rankGroup:ranks.indices,xGroup:xs.indices,yGroup:ys.indices,rankCapacity:ranks.counts,xCapacity:xs.counts,yCapacity:ys.counts,frontCost,warnings,proofs:[],indexOf,seatOf,talk:students.map(s=>s.talk==='very_high'?2:s.talk==='high'?1:0),sex:students.map(s=>s.sex==='boy'?1:s.sex==='girl'?2:0)};
   c.proofs=demonstrate(c);
   return c;
 }
@@ -260,7 +262,30 @@ function evaluate(c:Compiled,values:number[],detailed=false):{score:Score;report
     // Relative occupancy of the rank and both horizontal/vertical bands.
     occupation=imbalance(rankOccupancy,c.rankCapacity)+imbalance(xOccupancy,c.xCapacity)+imbalance(yOccupancy,c.yCapacity);
   }
-  const score:Score=[unplaced.length,requiredBad,requiredGap,preferredBad,preferredGap,c.settings.talkative?talk:0,c.settings.mixedPairs&&mixed?-mixed:0,generalMix,occupation,repeat];
+  const h=c.history;let historical=0,refPairs=h.refPairCount,refNeighbors=h.refNeighborCount,refDepth=0,refLateral=0,refSide=0;
+  if(h.active||h.reference){
+    for(let i=0;i<n;i++){
+      const j=values[i];
+      if(j<0){if(h.reference){refDepth+=h.refDepthMissing[i];refLateral+=h.refLateralMissing[i];}continue;}
+      const partner=c.partners[j]>=0?owner[c.partners[j]]:-1;
+      if(h.active){
+        historical+=h.unary[i*m+j];if(partner<0)historical+=h.solo[i];
+        let exposure=false;
+        for(const k of placed){
+          if(k===i)continue;
+          const near=partner===k||c.near[j*m+values[k]]>=2;
+          if(near&&c.talk[k]===2)exposure=true;
+          if(k>i){if(partner===k)historical+=h.pair[i*n+k]+h.near[i*n+k];else if(near)historical+=h.near[i*n+k];}
+        }
+        if(exposure)historical+=h.exposure[i];
+      }else{
+        refDepth+=h.refDepth[i*m+j];refLateral+=h.refLateral[i*m+j];
+        if(partner>=0&&h.refPairs[i]===partner){if(partner>i)refPairs--;refSide+=h.refSide[i*m+j];}
+        for(const k of placed)if(k>i&&h.refNeighbors[i*n+k]&&(partner===k||c.near[j*m+values[k]]>=2))refNeighbors--;
+      }
+    }
+  }
+  const score:Score=[unplaced.length,requiredBad,requiredGap,preferredBad,preferredGap,c.settings.talkative?talk:0,refPairs,refNeighbors,refDepth,refLateral,refSide,c.settings.mixedPairs&&mixed?-mixed:0,generalMix,occupation,historical,repeat];
   return {score,report:detailed?{count:n,placed:placed.length,capacity:m,free:m-placed.length,unplaced,required,preferred,issues,talkativePairs,mixedPairs:mixed,sameSexPairs:sameSex,warnings:[...c.warnings]}:undefined};
 }
 export function compareScores(a:Score,b:Score):number{for(let i=0;i<a.length;i++){if(a[i]!==b[i])return a[i]<b[i]?-1:1;}return 0;}
@@ -440,7 +465,7 @@ export function* searchPlacement(input:PlacementInput,options:SearchOptions={}):
   let current=best.slice(),currentScore=bestScore;
   const requiredPartner=c.students.map((_,i)=>{
     const peers=requiredByStudent[i].filter(r=>r.kind==='pair').map(r=>r.a===i?r.b:r.a);
-    return peers.length===1?peers[0]:-1;
+    return peers.length===1?peers[0]:c.history.reference?c.history.refPairs[i]:-1;
   });
   const pairDestinations=c.seats.flatMap((_,j)=>c.partners[j]>=0?[j]:[]);
   function moveTo(a:number[],i:number,j:number):boolean{
@@ -453,7 +478,7 @@ export function* searchPlacement(input:PlacementInput,options:SearchOptions={}):
   }
   const cycle=3500;
   let moves=0;
-  const scales=[1,1,2,1.3,2,6,1,Math.max(2,n),Math.max(2,m),2];
+  const scales=[1,1,2,1.3,2,6,1,2,15,15,1,1,Math.max(2,n),Math.max(2,m),20,2];
   function accept(candidate:Score,temperature:number){
     for(let i=0;i<candidate.length;i++){
       const d=candidate[i]-currentScore[i];

@@ -122,7 +122,7 @@ test('bavards et mixité : écarter les bavards, ne pas déduire le sexe non ren
   assert.notEqual(partnerKeys(layout).get(at(result,1)),at(result,2));
   const unknown=evaluatePlacement({...input,students:students.map(s=>({...s,sex:'unknown'}))},result.entries);
   assert.equal(unknown.report.mixedPairs,0);assert.equal(unknown.report.sameSexPairs,0);
-  assert.equal(unknown.score[6],0);
+  assert.equal(unknown.score[11],0);
 });
 test('binôme équivalent de deux tables simples et critère seul',()=>{
   const layout={width:24,height:24,nextItemId:4,items:[newItem(1,'board',8,1),newItem(2,'single',2,5),newItem(3,'single',4,5)]};

@@ -7,11 +7,32 @@
   import {type Plan,type PlanSummary,type Draft,type NameMode, draftOf,locksOf,movePupil,pupilNames} from './plans';
   import {defaultSettings,evaluatePlacement,inspectPlacement,type PlacementInput,type PlacementResult,type Settings} from './placement';
   import {startPlacement,type PlacementJob} from './placement-client';
+  import {type HistoryPlan,orderedHistory,relevantHistory,previousHistory,pupilHistory,compareHistory} from './history';
   let {report,registerLeave}:{report:(message:string,error:boolean)=>void;registerLeave:(guard:(()=>boolean)|null)=>void}=$props();
   let classes=$state<ClassSummary[]>([]),rooms=$state<Room[]>([]),groups=$state<Group[]>([]),summaries=$state<PlanSummary[]>([]);
   let classId=$state(0),groupId=$state(0),roomId=$state(0);
-  let rosterRelations=$state<Relation[]>([]);
   let plan=$state<Plan|null>(null);
+  let rosterRelations=$state<Relation[]>([]);
+  let classHistory=$state<HistoryPlan[]>([]),classStudents=$state<Student[]>([]);
+  let referenceId=$state(0),historyOpen=$state(false),historyPupil=$state(0);
+  let referenceOptions=$derived(plan?relevantHistory(classHistory.filter(p=>p.id!==plan?.id),plan.entries.map(e=>e.studentId)):[]);
+  let reference=$derived(referenceOptions.find(p=>p.id===referenceId));
+  let previous=$derived.by(()=>{
+    if(!plan)return undefined;
+    const history=classHistory.filter(p=>p.id!==plan?.id&&(!plan?.validatedAt||Date.parse(p.validatedAt)<Date.parse(plan.validatedAt)||(p.validatedAt===plan.validatedAt&&p.id<plan.id)));
+    return previousHistory(history,plan.roomId,plan.entries.map(e=>e.studentId));
+  });
+  let comparedWith=$derived(reference??previous);
+  let comparison=$derived(plan&&comparedWith?compareHistory(comparedWith,plan.roomId,plan.layout,plan.entries):null);
+  let individual=$derived(historyPupil?pupilHistory(classHistory,historyPupil):null);
+  let historyNames=$derived(pupilNames(classStudents,'full'));
+  function historicalName(id:number|null){return id===null?'Seul':historyNames.get(id)??'Élève d’une autre classe';}
+  function roomName(id:number){return rooms.find(r=>r.id===id)?.name??'Salle';}
+  function groupName(id:number|null){return id===null?'Classe entière':groups.find(g=>g.id===id)?.name??'Groupe';}
+  function historyLabel(p:HistoryPlan){return p.name+' · '+roomName(p.roomId)+' · '+groupName(p.groupId)+' · '+date(p.validatedAt);}
+  function historyOf(p:Plan):HistoryPlan{return {id:p.id,classId:p.classId,groupId:p.groupId,roomId:p.roomId,name:p.name,validatedAt:p.validatedAt!,layout:p.layout,entries:p.entries};}
+
+
   let scopeReady=$state(false),pending=$state(false),loading=$state(true),error=$state(''),notice=$state('');
   let selected=$state<number|null>(null),dragging=$state<number|null>(null);
   let undo=$state<Draft[]>([]),redo=$state<Draft[]>([]);
@@ -41,8 +62,8 @@
   const err=(e:unknown)=>e instanceof Error?e.message:String(e);
   const titleOf=(id:number)=>names.get(id)??'Élève';
   function summaryOf(p:Plan):PlanSummary{const {id,classId,groupId,roomId,number,name,createdAt,validatedAt}=p;return {id,classId,groupId,roomId,number,name,createdAt,validatedAt};}
-  function put(p:Plan){plan=p;summaries=[summaryOf(p),...summaries.filter(s=>s.id!==p.id)].sort((a,b)=>b.number-a.number);nameInput=p.name;}
-  function resetEditor(){plan=null;selected=null;dragging=null;undo=[];redo=[];lastResult=null;progress=null;display='names';showDetails=false;error='';notice='';}
+  function put(p:Plan){plan=p;if(p.validatedAt)classHistory=orderedHistory([historyOf(p),...classHistory.filter(h=>h.id!==p.id)]);summaries=[summaryOf(p),...summaries.filter(s=>s.id!==p.id)].sort((a,b)=>b.number-a.number);nameInput=p.name;}
+  function resetEditor(){plan=null;referenceId=0;selected=null;dragging=null;undo=[];redo=[];lastResult=null;progress=null;display='names';showDetails=false;error='';notice='';}
   function leave(){if(pending||calculating){error='Attends la fin du calcul ou de l’enregistrement avant de quitter.';return false;}if(plan&&nameInput!==plan.name&&!window.confirm('Abandonner le nom non enregistré ?'))return false;return true;}
   onMount(()=>{
     registerLeave(leave);
@@ -56,11 +77,18 @@
       if(classId)await loadClass();
     }catch(e){error=err(e);report('Impossible de lire les plans',true);}finally{loading=false;}
   }
-  async function loadClass(){scopeReady=false;groups=classId?await invoke<Group[]>('list_groups',{classId}):[];rosterRelations=classId?await invoke<Relation[]>('list_relations',{classId}):[];scopeReady=true;}
+  async function loadClass(){
+    scopeReady=false;classHistory=[];classStudents=[];historyPupil=0;
+    if(classId){
+      [groups,rosterRelations,classHistory,classStudents]=await Promise.all([invoke<Group[]>('list_groups',{classId}),invoke<Relation[]>('list_relations',{classId}),invoke<HistoryPlan[]>('list_plan_history',{classId}),invoke<Student[]>('list_students',{classId})]);
+      classHistory=orderedHistory(classHistory);
+    }else{groups=[];rosterRelations=[];}
+    scopeReady=true;
+  }
   async function chooseClass(event:Event){
     const select=event.currentTarget as HTMLSelectElement,id=Number(select.value);
     if(!leave()){select.value=String(classId);return;}
-    resetEditor();classId=id;groupId=0;pending=true;
+    resetEditor();historyOpen=false;classId=id;groupId=0;pending=true;
     try{await loadClass();}catch(e){groups=[];rosterRelations=[];error=err(e);}finally{pending=false;}
   }
   function chooseScope(event:Event,kind:'group'|'room'){
@@ -73,8 +101,12 @@
     try{const response=await invoke<Mutation<T>>(command,copy(args));apply(response.value);if(response.warning)error=response.warning;report(response.warning??'Données enregistrées localement',!!response.warning);return true;}
     catch(e){error=err(e);report('Modification non enregistrée',true);return false;}finally{pending=false;}
   }
-  async function open(id:number){if(!leave())return;resetEditor();pending=true;
+  async function open(id:number,scope?:HistoryPlan){if(!leave())return;if(scope){groupId=scope.groupId??0;roomId=scope.roomId;}resetEditor();pending=true;
     try{put(await invoke<Plan>('get_plan',{id}));}catch(e){error=err(e);report('Impossible d’ouvrir le plan',true);}finally{pending=false;}
+  }
+  async function openHistorical(p:HistoryPlan){
+    await open(p.id,p);
+    historyOpen=false;
   }
   async function create(source:number|null=null){
     if(!scopeReady||!classId||!roomId||!leave())return;
@@ -126,6 +158,7 @@
       prepared=copy(input);const inspection=inspectPlacement(prepared);
       if(inspection.capacity<inspection.count&&!window.confirm(inspection.count+' élèves pour '+inspection.capacity+' places. Générer un plan partiel ?'))return;
       prepared.previousProposal=copy(plan.entries);
+      prepared.history={roomId:plan.roomId,plans:copy(referenceOptions),...(reference?{referenceId:reference.id}:{})};
     }catch(e){error=err(e);return;}
     calculating=true;progress=null;error='';notice='';selected=null;
     try{
@@ -142,7 +175,7 @@
     const next=draftOf(plan);if(!nameInput.trim()){error='Indique un nom de plan.';return;}next.name=nameInput.trim();if(await persist(next,'none',true,bench.length>0))notice='Plan validé. Il reste consultable sans modification.';
   }
   async function refresh(){if(!plan||pending||!window.confirm('Actualiser avec la salle et les élèves actuels ? Les places devenues indisponibles seront libérées et les nouveaux élèves ajoutés au banc.'))return;await mutate<Plan>('refresh_plan',{id:plan.id},p=>{put(p);undo=[];redo=[];lastResult=null;selected=null;});}
-  async function remove(){if(!plan||pending||calculating||!window.confirm('Supprimer le plan « '+plan.name+' » ? Cette action ne supprime aucun élève ni aucune salle.'))return;const id=plan.id;await mutate<null>('delete_plan',{id},()=>{summaries=summaries.filter(s=>s.id!==id);resetEditor();});}
+  async function remove(){if(!plan||pending||calculating||!window.confirm('Supprimer le plan « '+plan.name+' » ? Cette action ne supprime aucun élève ni aucune salle.'))return;const id=plan.id;await mutate<null>('delete_plan',{id},()=>{summaries=summaries.filter(s=>s.id!==id);classHistory=classHistory.filter(h=>h.id!==id);resetEditor();});}
   function rename(){if(editable&&plan&&nameInput.trim()&&nameInput!==plan.name)void persist({...draftOf(plan),name:nameInput.trim()});}
   function detail(s:Student|undefined){
     if(!s||display==='names')return '';
@@ -161,11 +194,31 @@
     <label>Groupe <select aria-label="Groupe" value={groupId} disabled={pending||calculating||!classId} onchange={e=>chooseScope(e,'group')}><option value={0}>Classe entière</option>{#each groups as g}<option value={g.id}>{g.name}</option>{/each}</select></label>
     <label>Salle <select aria-label="Salle" value={roomId} disabled={pending||calculating} onchange={e=>chooseScope(e,'room')}>{#each rooms as r}<option value={r.id}>{r.name}</option>{/each}</select></label>
     <button class="primary" disabled={!scopeReady||!classId||!roomId||pending||calculating} onclick={()=>create()}>Nouveau plan</button>
+    <button disabled={!scopeReady||pending||calculating} aria-expanded={historyOpen} onclick={()=>historyOpen=!historyOpen}>{historyOpen?'Masquer l’historique':'Historique'}</button>
   </section>
   {#if !classes.length||!rooms.length}<p class="message">Crée d’abord une classe avec ses élèves et une salle depuis l’accueil.</p>{:else}
   <div class="plan-list" aria-label="Plans de la classe et de la salle">
     {#each visiblePlans as p (p.id)}<button class={{chosen:plan?.id===p.id}} disabled={pending||calculating} aria-pressed={plan?.id===p.id} onclick={()=>open(p.id)}><strong>{p.name}</strong> <span>{p.validatedAt?'Validé · '+date(p.validatedAt):'Brouillon'}</span></button>{:else}<span>Aucun plan pour cette classe, ce groupe et cette salle.</span>{/each}
   </div>{/if}
+  {#if historyOpen}
+    <section class="history-panel" aria-label="Historique de la classe">
+      <h2>Historique · {activeClass?.name??''}</h2>
+      <label>Élève <select aria-label="Élève de l’historique" bind:value={historyPupil}><option value={0}>Tous les plans validés</option>{#each classStudents as student (student.id)}<option value={student.id}>{historicalName(student.id)}{student.active?'':' (retiré)'}</option>{/each}</select></label>
+      {#if individual}
+        <p>{individual.rows.length} plan(s) · {individual.placed} placement(s) · {individual.distinctSeats} place(s) distincte(s) · {individual.distinctPartners} binôme(s) distinct(s)</p>
+        <div class="history-scroll"><table><thead><tr><th>Date</th><th>Plan</th><th>Rang / zone</th><th>Binôme</th></tr></thead><tbody>
+          {#each individual.rows as row (row.plan.id)}
+            <tr><td>{date(row.plan.validatedAt)}</td><td><button disabled={pending||calculating} onclick={()=>openHistorical(row.plan)}>{historyLabel(row.plan)}</button></td><td>{row.observation.position?((row.observation.position.seat.rank?'Rang '+row.observation.position.seat.rank:'Rang non défini')+(row.observation.position.zone==='first'?' · Premier rang':row.observation.position.zone==='front'?' · Avant':row.observation.position.zone==='rest'?' · Reste':'')):'Non placé'}</td><td>{row.observation.position?historicalName(row.observation.partnerId):'—'}</td></tr>
+          {:else}<tr><td colspan="4">Aucun plan validé pour cet élève.</td></tr>{/each}
+        </tbody></table></div>
+      {:else}
+        <div class="history-scroll"><table><thead><tr><th>Date</th><th>Groupe</th><th>Salle</th><th>Plan</th><th>Placés</th></tr></thead><tbody>
+          {#each classHistory as h (h.id)}<tr><td>{date(h.validatedAt)}</td><td>{groupName(h.groupId)}</td><td>{roomName(h.roomId)}</td><td><button disabled={pending||calculating} onclick={()=>openHistorical(h)}>{h.name}</button></td><td>{h.entries.filter(e=>e.seatKey!==null).length}/{h.entries.length}</td></tr>
+          {:else}<tr><td colspan="5">Aucun plan validé pour cette classe.</td></tr>{/each}
+        </tbody></table></div>
+      {/if}
+    </section>
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
   {#if plan}
@@ -182,12 +235,26 @@
           {/if}
         </div>
       </div>
+      {#if !plan.validatedAt&&referenceOptions.length}
+        <div class="reference"><label>Mode de génération <select aria-label="Mode de génération" value={referenceId} disabled={!editable} onchange={e=>{referenceId=Number(e.currentTarget.value);lastResult=null;}}><option value={0}>Standard</option>{#each referenceOptions as h (h.id)}<option value={h.id}>S’inspirer de {historyLabel(h)}</option>{/each}</select></label>
+          {#if reference}<span>Renouvellement suspendu pour cette génération.</span>{/if}
+        </div>
+      {/if}
       {#if plan.stale}<p class="message">La configuration de la salle ou la liste des élèves a changé depuis ce brouillon. <button disabled={pending} onclick={refresh}>Actualiser le brouillon</button></p>{/if}
       {#if calculating}<p role="status" class="message">Calcul en cours… Cela peut prendre quelques secondes. {#if progress}Meilleure proposition : {progress.report.placed} élèves placés, {progress.report.required.violated+progress.report.required.unassessed} impératif(s) restant à satisfaire.{/if}</p>{/if}
       <div class="summary"><strong>{placed} / {plan.entries.length} élèves placés</strong><span>{capacity(plan.layout)-placed} places libres</span>
         {#if assessment}<span class={{bad:assessment.required.violated+assessment.required.unassessed>0}}>{assessment.required.violated+assessment.required.unassessed===0?'✓ Tous les impératifs respectés':assessment.required.violated+' impératif(s) non satisfait(s) · '+assessment.required.unassessed+' non évaluable(s)'}</span><button onclick={()=>showDetails=!showDetails}>{showDetails?'Masquer le bilan':'Voir le bilan'}</button>{/if}
       </div>
       {#if lastResult?.feasibility==='provenImpossible'}<p class="message">Impossibilité démontrée : {lastResult.proofs.map(p=>p.message).join(' ')}</p>{:else if lastResult?.feasibility==='notFound'}<p class="message">Aucun plan satisfaisant tous les impératifs n’a été trouvé dans le temps de calcul. Une autre solution peut exister.</p>{/if}
+      {#if comparison&&comparedWith&&comparison.common>0}
+        <div class="history-comparison"><strong>{reference?'Ressemblance':'Comparaison'} · {historyLabel(comparedWith)}</strong>
+          <span>{comparison.common} élève(s) comparables</span>
+          {#if comparison.places!==null}<span>{reference?comparison.places:comparison.common-comparison.places}/{comparison.common} places {reference?'conservées':'changées'}</span>{/if}
+          {#if comparison.knownPairs}<span>{reference?comparison.pairs:comparison.knownPairs-comparison.pairs}/{comparison.knownPairs} binômes {reference?'conservés':'renouvelés'}</span>{/if}
+          {#if comparison.knownNeighbors}<span>{reference?comparison.neighbors:comparison.knownNeighbors-comparison.neighbors}/{comparison.knownNeighbors} voisinages {reference?'conservés':'changés'}</span>{/if}
+          {#if comparison.knownZones}<span>{reference?comparison.zones:comparison.knownZones-comparison.zones}/{comparison.knownZones} zones {reference?'conservées':'changées'}</span>{/if}
+        </div>
+      {/if}
       {#if showDetails&&assessment}
         <div class="details"><p>Impératifs : {assessment.required.satisfied}/{assessment.required.total} respectés · Souhaits : {assessment.preferred.satisfied}/{assessment.preferred.total} respectés.</p>
           {#each assessment.issues as issue}<p class={{bad:issue.strength==='required'}}><strong>{issue.strength==='required'?'Impératif':'Souhait'} · {issue.studentIds.map(titleOf).join(' et ')}</strong> : {issue.reason}</p>{/each}
@@ -242,6 +309,7 @@
               <label><input type="checkbox" checked={plan.settings.talkative} disabled={!editable} onchange={e=>setting('talkative',e.currentTarget.checked)}/> Répartir les bavards</label>
               <label><input type="checkbox" checked={plan.settings.mixedPairs} disabled={!editable} onchange={e=>setting('mixedPairs',e.currentTarget.checked)}/> Favoriser les binômes mixtes</label>
               <label><input type="checkbox" checked={plan.settings.generalMix} disabled={!editable} onchange={e=>setting('generalMix',e.currentTarget.checked)}/> Mixité générale</label>
+              {#if referenceOptions.length}<label><input type="checkbox" checked={plan.settings.renewal??true} disabled={!editable||!!reference} onchange={e=>setting('renewal',e.currentTarget.checked)}/> Renouveler les placements et favoriser l’équité</label>{/if}
               <button disabled={!editable} onclick={()=>plan&&persist({...draftOf(plan),settings:{...defaultSettings}})}>Réinitialiser</button>
             </details>
           {/if}
@@ -254,6 +322,7 @@
   button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:7px 10px}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .primary,.chosen{background:var(--accent);color:var(--bg);border-color:var(--accent)}.validate{background:#386b56;color:white;border-color:#386b56}
   .chooser{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:15px 0}.chooser label{display:grid;gap:4px;flex:1;min-width:120px}.chooser select{width:100%}.plan-list{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.plan-list button{display:grid;text-align:left;gap:2px;min-width:100px}.plan-list span{font-size:12px}
+  .history-panel{padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:12px}.history-panel h2{margin:0 0 8px;font-size:17px}.history-panel p{font-size:13px;margin:8px 0}.history-scroll{max-height:290px;overflow:auto;margin-top:8px}.history-scroll table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}.history-scroll th,.history-scroll td{padding:6px;border-bottom:1px solid var(--line)}.history-scroll button{padding:4px 7px;text-align:left}.reference,.history-comparison{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}.reference label{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.reference select{max-width:min(100%,520px)}.reference span,.history-comparison span{color:var(--muted)}.history-comparison strong{width:100%;font-size:12px}
   .workspace{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.toolbar,.summary,.view-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.toolbar{justify-content:space-between}.toolbar form,.tools{display:flex;flex-wrap:wrap;gap:5px}.toolbar input{width:115px}.toolbar h2{margin:0;font-size:17px}.summary{font-size:13px}.summary strong{font-size:15px}.summary button{margin-left:auto}.message,.error,.notice{padding:10px 13px;border:1px solid var(--line);border-radius:8px;margin:8px;background:var(--soft)}.error,.bad{color:#aa332b}.notice{font-size:13px}.details{padding:8px 14px;max-height:200px;overflow:auto}.details p{margin:5px 0;font-size:13px}
   .work-grid{display:grid;grid-template-columns:minmax(0,1fr) 240px;min-height:320px}.room-view{min-width:0}.view-tools{gap:7px;font-size:12px}.view-tools label{display:flex;align-items:center;gap:5px}.view-tools select,.view-tools button{padding:4px}.view-tools input{max-width:70px;padding:0}
   .canvas-scroll{overflow:auto;max-height:68vh;padding:14px;background:var(--bg)}.canvas{position:relative;max-width:none;min-height:100px;background:var(--surface);border:1px solid var(--line);border-radius:6px;isolation:isolate}.furniture{position:absolute;background:var(--soft);border:1px solid var(--line);border-radius:3px;display:grid;place-items:center;overflow:hidden;font-size:11px;pointer-events:none}.furniture.board{background:var(--accent);color:var(--bg)}.furniture.desk{background:var(--soft)}.furniture.obstacle{background:var(--muted)}

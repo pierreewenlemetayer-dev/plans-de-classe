@@ -32,8 +32,9 @@ CREATE INDEX plan_entries_student_idx ON plan_entries(student_id);
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-pub struct Settings{pub occupation:String,pub talkative:bool,pub mixed_pairs:bool,pub general_mix:bool}
-impl Default for Settings{fn default()->Self{Self{occupation:"spread".into(),talkative:true,mixed_pairs:false,general_mix:false}}}
+pub struct Settings{pub occupation:String,pub talkative:bool,pub mixed_pairs:bool,pub general_mix:bool,#[serde(default="default_renewal")]pub renewal:bool}
+fn default_renewal()->bool{true}
+impl Default for Settings{fn default()->Self{Self{occupation:"spread".into(),talkative:true,mixed_pairs:false,general_mix:false,renewal:true}}}
 impl Settings{fn validate(&self)->StorageResult<()>{if !["spread","front"].contains(&self.occupation.as_str()){return Err("Réglages de génération invalides.".into());}Ok(())}}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -94,6 +95,23 @@ pub fn get(conn:&Connection,id:i64)->StorageResult<Plan>{
  let students=crate::classes::plan_students(conn,id)?;
  let stale=summary.validated_at.is_none()&&(rooms::current_room(conn,summary.room_id)?.layout!=layout||ids(conn,summary.class_id,summary.group_id)?!=entries.iter().map(|e|e.student_id).collect::<Vec<_>>());
  Ok(Plan{summary,layout,settings,entries,students,stale})
+}
+// Read only validated snapshots for the requested class; drafts and other
+// classes never enter the optimizer. No names or current characteristics sent.
+#[derive(Debug,Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct HistoryPlan{pub id:i64,pub class_id:i64,pub group_id:Option<i64>,pub room_id:i64,pub name:String,pub validated_at:String,pub layout:Layout,pub entries:Vec<Entry>}
+pub fn history(conn:&Connection,class:i64)->StorageResult<Vec<HistoryPlan>>{
+ let mut stmt=conn.prepare("SELECT id,class_id,group_id,room_id,name,validated_at,layout FROM plans WHERE class_id=?1 AND validated_at IS NOT NULL ORDER BY validated_at DESC,id DESC")?;
+ let mut rows=stmt.query([class])?;let mut result=Vec::new();
+ while let Some(r)=rows.next()?{
+  let id:i64=r.get(0)?;let raw:String=r.get(6)?;let layout:Layout=serde_json::from_str(&raw)?;
+  let entries=entry_rows(conn,id)?;check_entries(&layout,&entries)?;
+  let validated_at:String=r.get(5)?;
+  if chrono::DateTime::parse_from_rfc3339(&validated_at).is_err(){return Err("Date du plan invalide.".into());}
+  result.push(HistoryPlan{id,class_id:r.get(1)?,group_id:r.get(2)?,room_id:r.get(3)?,name:r.get(4)?,validated_at,layout,entries});
+ }
+ Ok(result)
 }
 fn store_entries(conn:&Connection,id:i64,entries:&[Entry])->StorageResult<()>{
  conn.execute("DELETE FROM plan_entries WHERE plan_id=?1",[id])?;
@@ -238,4 +256,41 @@ mod tests{
   assert!(list(&c).unwrap().is_empty());assert_eq!(rooms::list_rooms(&c).unwrap()[0].id,room);assert!(ids(&c,class,None).unwrap().is_empty());
   assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(),1);
  }
+ #[test]
+ fn history_excludes_drafts_and_other_classes_and_preserves_old_geometry(){
+  let (_dir,mut c,class,group,room,p)=setup();
+  let first=create(&mut c,class,Some(group),room,None).unwrap();
+  let id=first.summary.id;
+  let entries=vec![Entry{student_id:p[0],seat_key:Some("2:0".into()),locked:false},Entry{student_id:p[1],seat_key:Some("2:1".into()),locked:false}];
+  save(&mut c,id,"P1",entries.clone(),Settings::default(),true,false).unwrap();
+  create(&mut c,class,None,room,None).unwrap(); // draft
+  let other=classes::create_class(&mut c,"Autre").unwrap();
+  classes::add_students(&mut c,other,vec![classes::StudentName{last_name:"Fictif".into(),first_name:"Autre".into()}]).unwrap();
+  let second=create(&mut c,other,None,room,None).unwrap();save(&mut c,second.summary.id,"P1",second.entries,Settings::default(),true,true).unwrap();
+  let mut changed=first.layout.clone();changed.items[1].seats[0].blocked=true;rooms::save_room(&mut c,room,"204",changed).unwrap();
+  let found=history(&c,class).unwrap();assert_eq!(found.len(),1);assert_eq!(found[0].id,id);assert_eq!(found[0].layout,first.layout);assert_eq!(found[0].entries,entries);
+  // A v0.9 settings document remains readable without a schema migration.
+  let old:Settings=serde_json::from_str(r#"{"occupation":"spread","talkative":true,"mixedPairs":false,"generalMix":false}"#).unwrap();
+  assert!(old.renewal);
+  let mutated=Settings{renewal:false,..old};assert!(!serde_json::from_str::<Settings>(&serde_json::to_string(&mutated).unwrap()).unwrap().renewal);
+ }
+
+ #[test]
+ fn v6_migration_keeps_validated_plans_and_defaults_renewal_to_true(){
+  let (dir,mut c,class,group,room,p)=setup();
+  let first=create(&mut c,class,Some(group),room,None).unwrap();
+  let entries=vec![Entry{student_id:p[0],seat_key:Some("2:0".into()),locked:false},Entry{student_id:p[1],seat_key:Some("2:1".into()),locked:false}];
+  let id=first.summary.id;
+  save(&mut c,id,"P1",entries.clone(),Settings::default(),true,false).unwrap();
+  c.execute("UPDATE plans SET settings=?1 WHERE id=?2",params![r#"{"occupation":"spread","talkative":true,"mixedPairs":false,"generalMix":false}"#,id]).unwrap();
+  c.pragma_update(None,"user_version",6).unwrap();
+  let backup=dir.path().join("migration-v6-test");
+  storage::initialize(&mut c,&backup).unwrap();
+  assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),7);
+  assert_eq!(get(&c,id).unwrap().entries,entries);assert!(get(&c,id).unwrap().settings.renewal);
+  assert_eq!(history(&c,class).unwrap().len(),1);
+  let file=std::fs::read_dir(&backup).unwrap().next().unwrap().unwrap().path();
+  let original=Connection::open(file).unwrap();assert_eq!(original.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),6);
+ }
+
 }

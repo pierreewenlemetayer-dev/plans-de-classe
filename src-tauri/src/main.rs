@@ -162,6 +162,11 @@ fn list_plans(db:State<'_,Db>)->Result<Vec<plans::Summary>,String>{
     plans::list(&conn).map_err(|e|e.to_string())
 }
 #[tauri::command]
+fn list_plan_history(db:State<'_,Db>,class_id:i64)->Result<Vec<plans::HistoryPlan>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    plans::history(&conn,class_id).map_err(|e|e.to_string())
+}
+#[tauri::command]
 fn get_plan(db:State<'_,Db>,id:i64)->Result<plans::Plan,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
     plans::get(&conn,id).map_err(|e|e.to_string())
@@ -324,7 +329,7 @@ fn main() {
             app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), room_history:Mutex::new(rooms::History::default()), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, list_plan_history, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }
