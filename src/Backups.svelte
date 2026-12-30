@@ -2,7 +2,7 @@
   import {invoke} from '@tauri-apps/api/core';
   import {onMount} from 'svelte';
   import {type YearOverview,yearLabel,suggestedYear,validYear,nextYear} from './school-year';
-  type BackupInfo={id:string;kind:'daily'|'migration'|'beforeRestore';modified:string;size:number};
+  type BackupInfo={id:string;kind:'daily'|'migration'|'beforeRestore'|'recoveryOriginal';modified:string;size:number};
   type PreviewClass={name:string;active:number;retired:number};
   type Preview={source:string;schemaVersion:number;schoolYear?:number|null;classes:PreviewClass[];groups:number;relations:number;rooms:number;plans?:number};
   type Ticket={ticket:number;preview:Preview};
@@ -37,7 +37,7 @@
   let protective=$derived(copies.filter(c=>c.kind!=='daily'));
   let totalActive=$derived(pending?.preview.classes.reduce((n,c)=>n+c.active,0)??0);
   let totalRetired=$derived(pending?.preview.classes.reduce((n,c)=>n+c.retired,0)??0);
-  const titleOf=(c:BackupInfo)=>c.kind==='daily'?'Sauvegarde quotidienne':c.kind==='migration'?'Avant mise à jour':'Avant restauration';
+  const titleOf=(c:BackupInfo)=>c.kind==='daily'?'Sauvegarde quotidienne':c.kind==='migration'?'Avant mise à jour':c.kind==='recoveryOriginal'?'Base originale conservée (copie brute)':'Avant restauration';
   const dateOf=(date:string)=>new Intl.DateTimeFormat('fr-FR',{dateStyle:'medium',timeStyle:'short'}).format(new Date(date));
   const sizeOf=(size:number)=>size>=1048576?`${(size/1048576).toLocaleString('fr-FR',{maximumFractionDigits:1})} Mio`:`${Math.ceil(size/1024)} Kio`;
   function setBusy(value:boolean){busy=value;onBusyChange(value);}
@@ -264,7 +264,7 @@
       <summary>Copies de sécurité ({protective.length})</summary>
       <div class="backup-list">
         {#each protective as c (c.id)}
-          <div class="backup-row"><div><strong>{titleOf(c)}</strong><p class="small muted">{dateOf(c.modified)} · {sizeOf(c.size)}</p></div><button class="compact" disabled={busy||pending!==null||yearMode!==null} aria-label={'Examiner '+c.id} onclick={()=>previewLocal(c.id)}>Examiner</button></div>
+          <div class="backup-row"><div><strong>{titleOf(c)}</strong><p class="small muted">{dateOf(c.modified)} · {sizeOf(c.size)}</p>{#if c.kind==='recoveryOriginal'}<p class="small muted">{c.id}</p>{/if}</div>{#if c.kind!=='recoveryOriginal'}<button class="compact" disabled={busy||pending!==null||yearMode!==null} aria-label={'Examiner '+c.id} onclick={()=>previewLocal(c.id)}>Examiner</button>{:else}<span class="small muted">Non restaurable directement</span>{/if}</div>
         {/each}
       </div>
     </details>

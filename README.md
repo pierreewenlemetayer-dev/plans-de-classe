@@ -6,6 +6,12 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
+## Version 0.13.0 — Récupération d’urgence
+
+Au démarrage, le logiciel vérifie le schéma, l’intégrité et les références de la base avant d’ouvrir les rubriques ou de migrer les données. Une base absente alors que des sauvegardes existent, vide, illisible ou endommagée mène à un écran de récupération ; aucune création vide ni restauration automatique. Si une autre instance détient le verrou, les droits empêchent l’accès ou la base vient d’une version plus récente, le remplacement est bloqué et l’utilisateur peut réessayer après résolution du problème.
+
+En récupération, choisir une copie interne ou un fichier externe, examiner le contenu vérifié, puis confirmer. Le logiciel prépare et contrôle une nouvelle base, conserve une copie brute des fichiers d’origine présents (base et éventuels journal, WAL et SHM) sous `sauvegardes/recovery-original-…`, puis remplace la base. Un marqueur durable empêche un démarrage normal après une interruption pendant le remplacement. Une nouvelle base vide est possible uniquement sur confirmation distincte (VIDE). Les sauvegardes existantes ne sont pas remplacées par cette opération. Les copies brutes ne sont pas des sauvegardes vérifiées et ne sont pas proposées à la restauration directe ; elles figurent dans les copies de sécurité et participent à la purge des données. Une panne physique, une absence de sauvegarde cohérente ou un défaut d’écriture peuvent toujours empêcher une récupération.
+
 ## Version 0.12.0 — Changement d’année scolaire
 
 Une seule année scolaire active, dont l’intitulé est facultatif et modifiable sans toucher aux données. Une migration du schéma 7 au schéma 8 préserve les classes, salles, plans et critères ; elle ne devine jamais l’année des données existantes. Pour commencer une année : Paramètres → Année scolaire, choisir l’année suivante, consulter les effectifs concernés, créer éventuellement une sauvegarde externe, puis saisir SUPPRIMER. Aucun déclenchement automatique lié à la date. Le report n’effectue aucune modification. La transaction supprime les élèves actifs et retirés, les classes, groupes, relations, plans validés et brouillons ; les salles et préférences sont conservées. Les anciennes copies internes sont purgées avant validation et une nouvelle copie du nouvel état est créée. Une réinitialisation complète distincte (confirmation EFFACER) supprime aussi salles et réglages. Les PDF, PNG et sauvegardes externes ne sont jamais effacés automatiquement. Il ne s’agit pas d’un effacement physique garanti. La suppression de données ou la restauration invalide aussi l’ancienne projection.
@@ -20,7 +26,7 @@ Version de test : accueil, thème clair/sombre mémorisé, création et renommag
 
 Les paramètres permettent de consulter les copies quotidiennes et les copies de sécurité, créer un fichier portable .plcbackup, examiner une sauvegarde avant de la restaurer et confirmer le remplacement intégral. Chaque restauration exige une copie de sécurité préalable. Les sauvegardes de schémas antérieurs reconnus sont migrées dans une copie en mémoire sans modifier le fichier sélectionné. Les fichiers ne sont pas chiffrés. L'import vérifie la signature de l'application (quand disponible), la structure, les contraintes d'intégrité et les références ; limite provisoire de 256 Mio par fichier. Les exports n'écrasent jamais un fichier existant.
 
-La restauration d’urgence, si la base active empêche le démarrage, n’est pas encore réalisée. Ne pas saisir de données réelles tant que l'application et la gestion complète du cycle des données n'ont pas été validées.
+Ne pas saisir de données réelles tant que les tests natifs et les essais sur les systèmes cibles, notamment les interruptions de récupération, n’ont pas été validés.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
 - [Compilations macOS](../../actions) : les installateurs de test sont dans les artefacts des exécutions réussies.

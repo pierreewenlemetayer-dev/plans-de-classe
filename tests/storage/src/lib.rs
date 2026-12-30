@@ -20,3 +20,6 @@ mod plans;
 
 #[path = "../../../src-tauri/src/documents.rs"]
 mod documents;
+
+#[path = "../../../src-tauri/src/recovery.rs"]
+mod recovery;

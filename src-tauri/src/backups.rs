@@ -54,6 +54,22 @@ fn backup_kind(name:&str)->Option<&'static str>{
     None
 }
 
+fn raw_archive_name(name:&str)->bool{
+    name.strip_prefix("recovery-original-").is_some_and(|stamp|chrono::NaiveDateTime::parse_from_str(stamp,"%Y%m%d-%H%M%S-%f").is_ok())
+}
+fn raw_archive_files(path:&Path)->StorageResult<Vec<PathBuf>>{
+    let mut files=Vec::new();
+    for entry in fs::read_dir(path)?{
+        let entry=entry?;
+        let name=entry.file_name();let name=name.to_string_lossy();let name:&str=name.as_ref();
+        if !(crate::recovery::ORIGINAL_FILES.contains(&name)||(name.starts_with(".pdc-")&&name.ends_with(".tmp")))||!entry.file_type()?.is_file(){
+            return Err("Une copie brute contient un élément non reconnu.".into());
+        }
+        files.push(entry.path());
+    }
+    Ok(files)
+}
+
 // Includes SQLite sidecars and temporary snapshots left after an interrupted write.
 fn managed_file(name:&str)->bool{
     let name=["-journal","-wal","-shm"].iter().find_map(|suffix|name.strip_suffix(*suffix)).unwrap_or(name);
@@ -65,46 +81,66 @@ fn managed_file(name:&str)->bool{
     false
 }
 
+fn managed_directory(dir:&Path)->StorageResult<bool>{
+    match fs::symlink_metadata(dir){
+        Ok(meta) if meta.file_type().is_dir()=>Ok(true),
+        Ok(_)=>Err("Le dossier des sauvegardes n'est pas un dossier ordinaire.".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+        Err(e)=>Err(e.into()),
+    }
+}
+
 pub fn purge_managed(dir:&Path)->StorageResult<usize>{
+    if !managed_directory(dir)?{return Ok(0);}
     let entries=match fs::read_dir(dir){
         Ok(entries)=>entries,
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(0),
         Err(e)=>return Err(e.into()),
     };
     let mut paths=Vec::new();
+    let mut archives=Vec::new();
     for entry in entries{
         let entry=entry?;
         if managed_file(&entry.file_name().to_string_lossy()){
             let kind=entry.file_type()?;
             if !kind.is_file()&&!kind.is_symlink(){return Err("Une sauvegarde gérée n'est pas un fichier.".into());}
             paths.push(entry.path());
+        }else if raw_archive_name(&entry.file_name().to_string_lossy()){
+            if !entry.file_type()?.is_dir(){return Err("Une copie brute gérée n'est pas un dossier.".into());}
+            archives.push((entry.path(),raw_archive_files(&entry.path())?));
         }
     }
     for path in &paths{fs::remove_file(path)?;}
+    for (archive,files) in &archives{for file in files{fs::remove_file(file)?;}fs::remove_dir(archive)?;}
     #[cfg(unix)]
     {fs::File::open(dir)?.sync_all()?;}
-    Ok(paths.len())
+    Ok(paths.len()+archives.len())
 }
 
 pub fn list_managed(dir:&Path)->StorageResult<Vec<BackupInfo>>{
-    if !dir.exists(){return Ok(vec![]);}
+    if !managed_directory(dir)?{return Ok(vec![]);}
     let mut entries=Vec::new();
     for entry in fs::read_dir(dir)?{
         let entry=entry?;
-        if !entry.file_type()?.is_file(){continue;}
         let name=entry.file_name().to_string_lossy().into_owned();
-        if let Some(kind)=backup_kind(&name){
+        if entry.file_type()?.is_dir()&&raw_archive_name(&name){
+            let mut size=0u64;for file in raw_archive_files(&entry.path())?{size=size.saturating_add(fs::metadata(file)?.len());}
+            let modified:DateTime<Local>=entry.metadata()?.modified()?.into();
+            let formatted=modified.to_rfc3339();
+            entries.push((modified,BackupInfo{id:name,kind:"recoveryOriginal".into(),modified:formatted,size}));
+        }else if entry.file_type()?.is_file(){if let Some(kind)=backup_kind(&name){
             let metadata=entry.metadata()?;
             let modified:DateTime<Local>=metadata.modified()?.into();
             let formatted=modified.to_rfc3339();
             entries.push((modified,BackupInfo{id:name,kind:kind.into(),modified:formatted,size:metadata.len()}));
-        }
+        }}
     }
     entries.sort_by(|a,b|b.0.cmp(&a.0).then_with(||b.1.id.cmp(&a.1.id)));
     Ok(entries.into_iter().map(|(_,info)|info).collect())
 }
 
 pub fn managed_path(dir:&Path,id:&str)->StorageResult<PathBuf>{
+    if !managed_directory(dir)?{return Err("Sauvegarde introuvable.".into());}
     if id.contains('/')||id.contains('\\')||backup_kind(id).is_none(){
         return Err("Sauvegarde introuvable.".into());
     }
@@ -137,7 +173,7 @@ fn check_names(conn:&Connection,table:&str,keyed:bool)->StorageResult<()>{
     Ok(())
 }
 
-fn validate(conn:&Connection,version:i64)->StorageResult<()>{
+pub(crate) fn validate(conn:&Connection,version:i64)->StorageResult<()>{
     if !(0..=SCHEMA_VERSION).contains(&version){return Err("Version de sauvegarde incompatible avec ce logiciel.".into());}
     let marker:i64=conn.pragma_query_value(None,"application_id",|r|r.get(0))?;
     if (version>=4&&marker!=APPLICATION_ID)||(version<4&&marker!=0){return Err("Ce fichier n'est pas une sauvegarde Plans de classe reconnue.".into());}

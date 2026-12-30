@@ -6,12 +6,15 @@
   import Backups from './Backups.svelte';
   import Rooms from './Rooms.svelte';
   import Plans from './Plans.svelte';
+  import Recovery from './Recovery.svelte';
+  import type {StartupStatus} from './recovery';
 
   const pages = ['Mes classes', 'Mes salles', 'Mes plans de classe'] as const;
   type Page = '' | typeof pages[number] | 'Paramètres';
   let page = $state<Page>('');
   let dark = $state(false);
   let ready = $state(false);
+  let startupIssue=$state<StartupStatus|null>(null);
   let busy = $state(false);
   let backupBusy = $state(false);
   let status = $state('Initialisation du stockage…');
@@ -21,17 +24,21 @@
   function registerLeave(guard: (()=>boolean)|null) { leaveGuard=guard; }
   onMount(async () => {
     try {
-      dark = await invoke<boolean>('read_theme');
-      ready = true;
-      status = 'Données enregistrées localement';
+      finishStartup(await invoke<boolean>('read_theme'));
     } catch {
       error = true;
       status = 'Stockage local indisponible';
+      try{
+        const result=await invoke<StartupStatus>('recovery_status');
+        if(result.ready)finishStartup(result.dark);
+        else startupIssue=result;
+      }catch(e){startupIssue={ready:false,dark:false,canRecover:false,message:'Impossible de lire l’état du stockage. Vérifie les droits d’accès et réessaie.'};}
     }
   });
+  function finishStartup(value:boolean){dark=value;ready=true;startupIssue=null;page='';error=false;status='Données enregistrées localement';}
   function report(message: string, failed: boolean) { status=message; error=failed; }
   async function navigate(next: Page) {
-    if(next===page || (leaveGuard&&!leaveGuard()))return;
+    if(!ready||next===page || (leaveGuard&&!leaveGuard()))return;
     page = next;
     await tick();
     heading?.focus();
@@ -59,9 +66,11 @@
       <img src={logo} alt="" width="34" height="34" />
       <span>Plans de classe</span>
     </button>
-    <button class="gear" aria-label="Paramètres" title="Paramètres" onclick={() => navigate('Paramètres')}>⚙</button>
+    {#if ready}<button class="gear" aria-label="Paramètres" title="Paramètres" onclick={() => navigate('Paramètres')}>⚙</button>{/if}
   </header>
-  {#if page === ''}
+  {#if startupIssue}<Recovery initial={startupIssue} onReady={finishStartup}/>
+  {:else if !ready}<section class="home"><h1>Plans de classe</h1><p role="status">Vérification des données locales…</p></section>
+  {:else if page === ''}
     <section class="home">
       <h1 bind:this={heading} tabindex="-1">Plans de classe</h1>
       <p class="subtitle">Vos plans de classe en quelques clics</p>
@@ -95,7 +104,7 @@
           </div></div>
           {#if ready}<Backups {report} {registerLeave} onRestore={value=>dark=value} onBusyChange={value=>backupBusy=value}/>{/if}
           <h2>À propos</h2>
-          <p>Version 0.12.0 — version de test</p>
+          <p>Version 0.13.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
         {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
@@ -106,7 +115,7 @@
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.12.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.13.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}
