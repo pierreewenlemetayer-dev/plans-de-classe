@@ -55,6 +55,60 @@ fn saved<T>(db: &Db, conn: &Connection, value: T) -> Mutation<T> {
     Mutation { value, warning }
 }
 
+
+#[tauri::command]
+fn school_year_overview(window:tauri::WebviewWindow,db:State<'_,Db>)->Result<lifecycle::YearOverview,String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    lifecycle::year_overview(&conn).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn set_school_year(window:tauri::WebviewWindow,db:State<'_,Db>,expected:Option<i64>,year:i64)->Result<Mutation<lifecycle::YearOverview>,String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    lifecycle::set_school_year(&conn,expected,year).map_err(|e|e.to_string())?;
+    let overview=lifecycle::year_overview(&conn).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,overview))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+struct YearResetResult{
+    overview:lifecycle::YearOverview,
+    dark:bool,
+    removed_backups:usize,
+    warning:Option<String>,
+}
+fn reset_year_data(app:&tauri::AppHandle,db:&Db,expected:lifecycle::YearOverview,action:lifecycle::ResetAction,confirmation:&str)->Result<YearResetResult,String>{
+    let pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
+    if pending.is_some(){return Err("Annule d'abord la restauration préparée.".into());}
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
+    let previous_dark=storage::read_theme(&conn).map_err(|e|e.to_string())?;
+    let result=lifecycle::reset_year(&mut conn,&db.backup_dir,&expected,action,confirmation).map_err(|e|e.to_string())?;
+    history.clear();
+    drop(history);drop(conn);drop(pending);
+    // The projected snapshot is memory-only, but may still contain old names.
+    let projection_warning=invalidate_projection(app);
+    let mut overview=expected;
+    overview.classes=0;overview.active=0;overview.retired=0;overview.groups=0;overview.relations=0;overview.plans=0;
+    let dark=match action{
+        lifecycle::ResetAction::NewYear(year)=>{overview.year=Some(year);previous_dark},
+        lifecycle::ResetAction::Factory=>{overview.year=None;overview.rooms=0;false},
+    };
+    Ok(YearResetResult{overview,dark,removed_backups:result.removed_backups,warning:combine_warning(result.warning,projection_warning)})
+}
+#[tauri::command]
+async fn begin_school_year(app:tauri::AppHandle,window:tauri::WebviewWindow,db:State<'_,Db>,expected:lifecycle::YearOverview,year:i64,confirmation:String)->Result<YearResetResult,String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    reset_year_data(&app,&db,expected,lifecycle::ResetAction::NewYear(year),&confirmation)
+}
+#[tauri::command]
+async fn reset_application_data(app:tauri::AppHandle,window:tauri::WebviewWindow,db:State<'_,Db>,expected:lifecycle::YearOverview,confirmation:String)->Result<YearResetResult,String>{
+    if window.label()!="main"{return Err("Commande réservée à la fenêtre principale.".into());}
+    reset_year_data(&app,&db,expected,lifecycle::ResetAction::Factory,&confirmation)
+}
+
 #[tauri::command]
 fn list_classes(db: State<'_, Db>) -> Result<Vec<classes::ClassSummary>, String> {
     let conn = db.connection.lock().map_err(|e| e.to_string())?;
@@ -141,20 +195,21 @@ fn transfer_student(db:State<'_,Db>,id:i64,target:i64)->Result<Mutation<()>,Stri
     Ok(saved(&db,&conn,()))
 }
 
-fn delete_permanently(db:&Db,target:lifecycle::DeleteTarget)->Result<Mutation<usize>,String>{
+fn delete_permanently(app:&tauri::AppHandle,db:&Db,target:lifecycle::DeleteTarget)->Result<Mutation<usize>,String>{
     let mut pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
     *pending=None;
     let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
     let result=lifecycle::permanently_delete(&mut conn,&db.backup_dir,target).map_err(|e|e.to_string())?;
-    Ok(Mutation{value:result.removed_backups,warning:result.warning})
+    drop(conn);drop(pending);
+    Ok(Mutation{value:result.removed_backups,warning:combine_warning(result.warning,invalidate_projection(app))})
 }
 #[tauri::command]
-fn permanently_delete_student(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
-    delete_permanently(&db,lifecycle::DeleteTarget::Student(id))
+fn permanently_delete_student(app:tauri::AppHandle,db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
+    delete_permanently(&app,&db,lifecycle::DeleteTarget::Student(id))
 }
 #[tauri::command]
-fn permanently_delete_class(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
-    delete_permanently(&db,lifecycle::DeleteTarget::Class(id))
+fn permanently_delete_class(app:tauri::AppHandle,db:State<'_,Db>,id:i64)->Result<Mutation<usize>,String>{
+    delete_permanently(&app,&db,lifecycle::DeleteTarget::Class(id))
 }
 
 #[tauri::command]
@@ -299,7 +354,7 @@ fn cancel_restore(db:State<'_,Db>)->Result<(),String>{
     Ok(())
 }
 #[tauri::command]
-async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String>{
+async fn restore_backup(app:tauri::AppHandle,db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String>{
     let mut pending=db.pending_restore.lock().map_err(|e|e.to_string())?;
     let prepared=match pending.as_ref(){
         Some((actual,backup)) if *actual==ticket=>backup,
@@ -313,7 +368,8 @@ async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String
     *pending=None;
     let warning=storage::backup_daily(&conn,&db.backup_dir,chrono::Local::now().date_naive()).err()
         .map(|_|"Restauration réussie, mais la copie quotidienne n'a pas pu être actualisée.".to_string());
-    Ok(RestoreResult{dark,safety,warning})
+    drop(history);drop(conn);drop(pending);
+    Ok(RestoreResult{dark,safety,warning:combine_warning(warning,invalidate_projection(&app))})
 }
 
 
@@ -321,6 +377,17 @@ async fn restore_backup(db:State<'_,Db>,ticket:u64)->Result<RestoreResult,String
 // No database access is involved in refreshing this snapshot.
 #[derive(Default)]
 struct Projection { scene: Mutex<Option<serde_json::Value>> }
+
+fn combine_warning(a:Option<String>,b:Option<String>)->Option<String>{
+    match (a,b){(Some(a),Some(b))=>Some(format!("{a} {b}")),(Some(a),None)|(None,Some(a))=>Some(a),(None,None)=>None}
+}
+fn invalidate_projection(app:&tauri::AppHandle)->Option<String>{
+    let state=app.state::<Projection>();
+    let cleared=match state.scene.lock(){Ok(mut scene)=>{*scene=None;true},Err(poisoned)=>{*poisoned.into_inner()=None;false}};
+    let closed=app.get_webview_window("projection").map_or(true,|w|w.close().is_ok());
+    if !cleared||!closed{Some("L'ancienne projection a été invalidée ; si sa fenêtre reste ouverte, ferme-la.".into())}else{None}
+}
+
 
 #[tauri::command]
 async fn export_document(app:tauri::AppHandle,window:tauri::WebviewWindow,format:String,suggestion:String,bytes:Vec<u8>)->Result<Option<String>,String>{
@@ -394,7 +461,7 @@ fn main() {
                 if window.label()=="main"{if let Some(projection)=window.app_handle().get_webview_window("projection"){let _=projection.close();}}
             }
         })
-        .invoke_handler(tauri::generate_handler![export_document, open_projection, read_projection, close_projection, read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, list_plan_history, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![school_year_overview, set_school_year, begin_school_year, reset_application_data, export_document, open_projection, read_projection, close_projection, read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, list_plan_history, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

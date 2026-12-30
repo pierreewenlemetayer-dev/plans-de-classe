@@ -2,7 +2,7 @@ use rusqlite::{backup::{Backup,StepResult}, Connection};
 use std::{error::Error, fs, path::Path, time::{Duration,Instant}};
 
 pub type StorageResult<T> = Result<T, Box<dyn Error>>;
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 pub const APPLICATION_ID: i64 = 0x50444331; // PDC1
 
 // Same definitions are used to migrate the live database and validate a backup.
@@ -15,6 +15,9 @@ pub fn apply_schema(conn:&Connection, from:i64, to:i64)->StorageResult<()> {
     if from<6 && to>=6 {conn.execute_batch(crate::plans::SCHEMA)?;}
     // Version 7 adds the optional renewal setting to plan JSON. Keep the
     // SQL tables unchanged, but prevent v0.9 from opening newly written JSON.
+    // 0 is intentionally "not specified": do not guess the year of an
+    // existing or imported roster based on the computer's date.
+    if from<8 && to>=8 {conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('school_year',0)",[])?;}
     if to>=4 {conn.pragma_update(None,"application_id",APPLICATION_ID)?;}
     conn.pragma_update(None,"user_version",to)?;
     Ok(())

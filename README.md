@@ -6,6 +6,10 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
+## Version 0.12.0 — Changement d’année scolaire
+
+Une seule année scolaire active, dont l’intitulé est facultatif et modifiable sans toucher aux données. Une migration du schéma 7 au schéma 8 préserve les classes, salles, plans et critères ; elle ne devine jamais l’année des données existantes. Pour commencer une année : Paramètres → Année scolaire, choisir l’année suivante, consulter les effectifs concernés, créer éventuellement une sauvegarde externe, puis saisir SUPPRIMER. Aucun déclenchement automatique lié à la date. Le report n’effectue aucune modification. La transaction supprime les élèves actifs et retirés, les classes, groupes, relations, plans validés et brouillons ; les salles et préférences sont conservées. Les anciennes copies internes sont purgées avant validation et une nouvelle copie du nouvel état est créée. Une réinitialisation complète distincte (confirmation EFFACER) supprime aussi salles et réglages. Les PDF, PNG et sauvegardes externes ne sont jamais effacés automatiquement. Il ne s’agit pas d’un effacement physique garanti. La suppression de données ou la restauration invalide aussi l’ancienne projection.
+
 ## Version 0.11.0 — Impression, PDF, PNG et projection
 
 Les sorties sont produites localement à partir d’un dessin indépendant, nominatif par défaut. Aperçu, A5/A4/A3, orientation et vue configurables, impression groupée (1/2/4 plans par feuille), PDF vectoriel avec texte et PNG. Projection distincte et actualisation explicite. Les sorties confidentielles nécessitent un choix et une confirmation. Les routines et l’interface sont testées avec des données fictives ; impression physique et projection sur écran étendu restent à valider sur macOS. Le PDF direct bloque explicitement les caractères absents de la police embarquée, pour lesquels le PNG ou le PDF du système sont à privilégier.
@@ -16,7 +20,7 @@ Version de test : accueil, thème clair/sombre mémorisé, création et renommag
 
 Les paramètres permettent de consulter les copies quotidiennes et les copies de sécurité, créer un fichier portable .plcbackup, examiner une sauvegarde avant de la restaurer et confirmer le remplacement intégral. Chaque restauration exige une copie de sécurité préalable. Les sauvegardes de schémas antérieurs reconnus sont migrées dans une copie en mémoire sans modifier le fichier sélectionné. Les fichiers ne sont pas chiffrés. L'import vérifie la signature de l'application (quand disponible), la structure, les contraintes d'intégrité et les références ; limite provisoire de 256 Mio par fichier. Les exports n'écrasent jamais un fichier existant.
 
-La restauration d’urgence, si la base active empêche le démarrage, ainsi que l’exploitation complète du cycle de l’année scolaire ne sont pas encore réalisées. Ne pas saisir de données réelles tant que l'application et la gestion complète du cycle des données n'ont pas été validées.
+La restauration d’urgence, si la base active empêche le démarrage, n’est pas encore réalisée. Ne pas saisir de données réelles tant que l'application et la gestion complète du cycle des données n'ont pas été validées.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
 - [Compilations macOS](../../actions) : les installateurs de test sont dans les artefacts des exécutions réussies.

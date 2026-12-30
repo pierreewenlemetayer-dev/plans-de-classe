@@ -286,7 +286,7 @@ mod tests{
   c.pragma_update(None,"user_version",6).unwrap();
   let backup=dir.path().join("migration-v6-test");
   storage::initialize(&mut c,&backup).unwrap();
-  assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),7);
+  assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),storage::SCHEMA_VERSION);
   assert_eq!(get(&c,id).unwrap().entries,entries);assert!(get(&c,id).unwrap().settings.renewal);
   assert_eq!(history(&c,class).unwrap().len(),1);
   let file=std::fs::read_dir(&backup).unwrap().next().unwrap().unwrap().path();

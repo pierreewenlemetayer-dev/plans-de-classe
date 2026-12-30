@@ -28,6 +28,7 @@ pub struct PreviewClass {
 pub struct Preview {
     pub source:String,
     pub schema_version:i64,
+    pub school_year:Option<i64>,
     pub classes:Vec<PreviewClass>,
     pub groups:i64,
     pub relations:i64,
@@ -149,6 +150,11 @@ fn validate(conn:&Connection,version:i64)->StorageResult<()>{
     if conn.query_row("SELECT count(*) FROM settings WHERE key='dark' AND typeof(value)='integer' AND value IN (0,1)",[],|r|r.get::<_,i64>(0))?!=1{
         return Err("Réglages invalides dans la sauvegarde.".into());
     }
+    if version>=8{
+        if conn.query_row("SELECT count(*) FROM settings WHERE key='school_year' AND typeof(value)='integer' AND (value=0 OR value BETWEEN 1900 AND 9998)",[],|r|r.get::<_,i64>(0))?!=1{
+            return Err("Année scolaire invalide dans la sauvegarde.".into());
+        }
+    }
     if version>=2{
         if conn.query_row("SELECT count(*) FROM classes",[],|r|r.get::<_,i64>(0))?>20{return Err("La sauvegarde dépasse la limite de vingt classes.".into());}
         check_names(conn,"classes",true)?;
@@ -164,7 +170,7 @@ fn describe(conn:&Connection,source:String,version:i64)->StorageResult<Preview>{
     let mut stmt=conn.prepare("SELECT c.name,(SELECT count(*) FROM students s WHERE s.class_id=c.id AND s.active=1),
                     (SELECT count(*) FROM students s WHERE s.class_id=c.id AND s.active=0) FROM classes c ORDER BY c.name_key")?;
     let rows=stmt.query_map([],|r|Ok(PreviewClass{name:r.get(0)?,active:r.get(1)?,retired:r.get(2)?}))?;
-    Ok(Preview{source,schema_version:version,classes:rows.collect::<rusqlite::Result<Vec<_>>>()?,
+    Ok(Preview{source,schema_version:version,school_year:crate::lifecycle::read_school_year(conn)?,classes:rows.collect::<rusqlite::Result<Vec<_>>>()?,
         groups:conn.query_row("SELECT count(*) FROM class_groups",[],|r|r.get(0))?,
         relations:conn.query_row("SELECT count(*) FROM student_relations",[],|r|r.get(0))?,
         rooms:conn.query_row("SELECT count(*) FROM rooms",[],|r|r.get(0))?,
@@ -366,4 +372,26 @@ mod tests{
         let c=Connection::open(&path).unwrap();c.execute_batch("CREATE TABLE extra(x);").unwrap();drop(c);
         assert!(prepare(&path).is_err());
     }
+
+    #[test]
+    fn year_metadata_migrates_v7_without_guessing_and_restores_correctly(){
+        let (dir,mut live,data)=setup();
+        let path=dir.path().join("v7.plcbackup");
+        let mut old=Connection::open(&path).unwrap();
+        storage::apply_schema(&old,0,7).unwrap();add(&mut old,"Fictive");
+        drop(old);
+        let before=fs::read(&path).unwrap();let prepared=prepare(&path).unwrap();
+        assert_eq!(prepared.preview.schema_version,7);assert_eq!(prepared.preview.school_year,None);
+        assert_eq!(prepared.preview.classes.len(),1);assert_eq!(fs::read(&path).unwrap(),before);
+        crate::lifecycle::set_school_year(&live,None,2026).unwrap();
+        let archived=export(&live,&data,&dir.path().join("archive")).unwrap();let snapshot=prepare(&archived).unwrap();
+        assert_eq!(snapshot.preview.school_year,Some(2026));
+        crate::lifecycle::set_school_year(&live,Some(2026),2027).unwrap();
+        restore(&mut live,&data.join("backups"),&snapshot).unwrap();
+        assert_eq!(crate::lifecycle::read_school_year(&live).unwrap(),Some(2026));
+        let invalid=dir.path().join("invalid-year.plcbackup");storage::snapshot(&live,&invalid).unwrap();
+        let copy=Connection::open(&invalid).unwrap();copy.execute("UPDATE settings SET value=123 WHERE key='school_year'",[]).unwrap();drop(copy);
+        assert!(prepare(&invalid).is_err());
+    }
+
 }
