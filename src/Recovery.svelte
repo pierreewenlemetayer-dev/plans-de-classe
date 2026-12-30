@@ -3,7 +3,7 @@
   import {onMount,untrack} from 'svelte';
   import {type StartupStatus,type EmergencyResult,type RecoveryBackup,type RecoveryPreview} from './recovery';
   import {yearLabel} from './school-year';
-  let {initial,onReady}:{initial:StartupStatus;onReady:(dark:boolean)=>void}=$props();
+  let {initial,onReady,registerLeave}:{initial:StartupStatus;onReady:(dark:boolean)=>void;registerLeave:(guard:(()=>boolean)|null)=>void}=$props();
   let current=$state<StartupStatus>(untrack(()=>({...initial})));
   let copies=$state<RecoveryBackup[]>([]);
   let pending=$state<RecoveryPreview|null>(null);
@@ -24,7 +24,15 @@
     catch(e){copies=[];listError=err(e);}
     finally{loading=false;}
   }
-  onMount(()=>{void refresh();return ()=>{void invoke('cancel_restore').catch(()=>{});};});
+  onMount(()=>{
+    registerLeave(()=>{
+      if(busy){error='Attends la fin de l’opération de récupération avant de fermer.';return false;}
+      if(pending||empty)return window.confirm('Abandonner la récupération préparée ?');
+      return true;
+    });
+    void refresh();
+    return ()=>{registerLeave(null);void invoke('cancel_restore').catch(()=>{});};
+  });
   async function run(task:()=>Promise<void>){
     if(busy)return;
     busy=true;error='';
@@ -138,7 +146,7 @@
   button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   .primary{background:#465e80;color:white;border-color:#465e80;font-weight:600}.danger{background:#a33d39;color:white;border-color:#a33d39}
   .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.backups{display:grid;gap:6px;max-height:250px;overflow:auto}
-  .backup-row{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:7px;padding:8px 10px}.backup-row p{margin:0}
+  .backup-row{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:7px;padding:8px 10px}.backup-row>div{min-width:0;overflow-wrap:anywhere}.backup-row p{margin:0}.class-list td{overflow-wrap:anywhere;max-width:280px}
   .preview{border:1px solid var(--accent);background:var(--bg);padding:15px;border-radius:9px;margin:12px 0}.preview h2{margin-top:0}
   .counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:5px;margin:12px 0}.counts>div{display:grid;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px}.counts strong{font-size:20px}.counts span{color:var(--muted);font-size:11px}
   .class-list{max-height:140px;overflow:auto;margin:8px 0}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}th{background:var(--soft)}

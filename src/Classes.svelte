@@ -88,7 +88,7 @@
     if(hasDraft()) {
       if(!window.confirm('Abandonner la saisie non validée ?')) return;
     }
-    classId=id; roster=[]; groups=[];relations=[];resetClassView(); loading=true; message=''; notice=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; preview=[]; paste=''; firstName=''; lastName='';
+    classId=id; roster=[]; groups=[];relations=[];resetClassView(); loading=true; message=''; notice=''; search=''; showRetired=false; adding=false; importing=false; renaming=false; creating=false; className=''; preview=[]; paste=''; firstName=''; lastName='';
     try {await refreshRoster(id);}
     catch(e){message=errorText(e);}
     finally{loading=false;}
@@ -110,7 +110,7 @@
   function createOrRename(event:SubmitEvent){
     event.preventDefault();
     if(!className.trim()||pending) return;
-    if(!renaming && hasDraft() && !window.confirm('Abandonner la saisie non validée ?')) return;
+    if(!renaming && hasOtherDraft() && !window.confirm('Abandonner la saisie non validée ?')) return;
     const name=className.trim();
     if(renaming&&classId!==null){
       save(()=>invoke<Mutation<null>>('rename_class',{id:classId,name}),async()=>{renaming=false;className='';await refreshClasses();});
@@ -155,7 +155,19 @@
     update(student,field,input.value,input);
   }
   function changeSort(field:Sort) {if(sort===field)descending=!descending;else{sort=field;descending=false;}}
-  function hasDraft() {
+  function hasNameDraft(){return (creating&&!!className.trim())||(renaming&&className.trim()!==(selected?.name??''));}
+  function hasDraft(){return hasNameDraft()||hasOtherDraft();}
+  function startClassName(mode:'create'|'rename'){
+    if(pending||loading)return;
+    if((mode==='create'&&creating)||(mode==='rename'&&renaming))return;
+    if(hasNameDraft()&&!window.confirm('Abandonner le nom non enregistré ?'))return;
+    creating=mode==='create';renaming=mode==='rename';className=renaming?(selected?.name??''):'';
+  }
+  function cancelClassName(){
+    if(hasNameDraft()&&!window.confirm('Abandonner le nom non enregistré ?'))return;
+    creating=false;renaming=false;className='';
+  }
+  function hasOtherDraft() {
     return lifecycle!==null || groupDraft || relationPeer!==null || (adding&&(firstName.trim()||lastName.trim())) || (importing&&(paste.trim()||preview.length));
   }
   function resetClassView(){
@@ -164,7 +176,7 @@
   }
   function switchView(next:'students'|'groups') {
     if(view===next||pending)return;
-    if(hasDraft()&&!window.confirm('Abandonner la saisie non validée ?'))return;
+    if(hasOtherDraft()&&!window.confirm('Abandonner la saisie non validée ?'))return;
     adding=false;importing=false;paste='';preview=[];lastName='';firstName='';groupDraft=false;profileId=null;relationPeer=null;
     cancelLifecycle();view=next;
   }
@@ -261,18 +273,18 @@
 
 <div class="workspace">
   <aside>
-    <div class="sidebar-head"><h2>Classes <small>{classes.length}/20</small></h2><button class="primary compact" disabled={classes.length>=20||pending>0||loading} onclick={()=>{creating=true;renaming=false;className='';}}>+ Nouvelle</button></div>
+    <div class="sidebar-head"><h2>Classes <small>{classes.length}/20</small></h2><button class="primary compact" disabled={classes.length>=20||pending>0||loading} onclick={()=>startClassName('create')}>+ Nouvelle</button></div>
     {#if creating}
       <form class="class-form" onsubmit={createOrRename}>
         <label for="new-class">Nom de la classe</label>
         <input id="new-class" placeholder="Ex. 6e A" maxlength="200" bind:value={className} required/>
-        <div class="actions"><button type="button" class="compact" onclick={()=>creating=false}>Annuler</button><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Créer</button></div>
+        <div class="actions"><button type="button" class="compact" onclick={cancelClassName}>Annuler</button><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Créer</button></div>
       </form>
     {/if}
     {#if !classes.length && !loading}<p class="muted small">Aucune classe enregistrée.</p>{/if}
     <nav aria-label="Liste des classes">
       {#each classes as c (c.id)}
-        <button class={["class-item", {selected:classId===c.id}]} aria-current={classId===c.id?'true':undefined} disabled={pending>0||loading} onclick={()=>choose(c.id)}><strong>{c.name}</strong><span>{c.activeCount} élève{c.activeCount===1?'':'s'}</span></button>
+        <button class={["class-item", {selected:classId===c.id}]} title={c.name} aria-current={classId===c.id?'true':undefined} disabled={pending>0||loading} onclick={()=>choose(c.id)}><strong>{c.name}</strong><span>{c.activeCount} élève{c.activeCount===1?'':'s'}</span></button>
       {/each}
     </nav>
   </aside>
@@ -281,11 +293,11 @@
     {#if notice}<p class="notice">{notice}</p>{/if}
     {#if loading}<p class="muted">Chargement…</p>
     {:else if !selected}
-      <div class="empty"><h2>Crée ta première classe</h2><p>Ajoute ensuite les élèves et leurs caractéristiques de placement.</p><button class="primary" onclick={()=>{creating=true;className='';}}>Créer une classe</button></div>
+      <div class="empty"><h2>Crée ta première classe</h2><p>Ajoute ensuite les élèves et leurs caractéristiques de placement.</p><button class="primary" onclick={()=>startClassName('create')}>Créer une classe</button></div>
     {:else}
       <div class="title-row">
         <div><h2>{selected.name}</h2><p class="muted small">{selected.activeCount} élève{selected.activeCount===1?'':'s'}</p></div>
-        <div class="actions"><button class="compact" disabled={pending>0} onclick={()=>{renaming=!renaming;creating=false;className=selected?.name??'';}}>Renommer</button><button class="compact danger" disabled={pending>0} onclick={()=>beginLifecycle('deleteClass')}>Supprimer la classe</button></div>
+        <div class="actions"><button class="compact" disabled={pending>0} onclick={()=>renaming?cancelClassName():startClassName('rename')}>Renommer</button><button class="compact danger" disabled={pending>0} onclick={()=>beginLifecycle('deleteClass')}>Supprimer la classe</button></div>
       </div>
       {#if lifecycle==='deleteClass'}
         <section class="confirm-panel" aria-label="Confirmation de suppression de la classe">
@@ -297,7 +309,7 @@
         </section>
       {/if}
       {#if renaming}
-        <form class="inline-form" onsubmit={createOrRename}><label for="rename-class">Nouveau nom</label><input id="rename-class" required maxlength="200" bind:value={className}/><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Valider</button><button type="button" class="compact" onclick={()=>renaming=false}>Annuler</button></form>
+        <form class="inline-form" onsubmit={createOrRename}><label for="rename-class">Nouveau nom</label><input id="rename-class" required maxlength="200" bind:value={className}/><button type="submit" class="primary compact" disabled={pending>0||!className.trim()}>Valider</button><button type="button" class="compact" onclick={cancelClassName}>Annuler</button></form>
       {/if}
       <div class="tabs" aria-label="Rubriques de la classe">
         <button aria-pressed={view==='students'} disabled={pending>0} onclick={()=>switchView('students')}>Élèves</button>
@@ -434,7 +446,7 @@
   aside,.content{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
   .sidebar-head,.title-row,.toolbar,.actions,.inline-form,.table-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .sidebar-head,.title-row,.table-foot{justify-content:space-between}
-  h2,h3,p{margin:0}h2{font-size:20px}h3{font-size:16px;margin-bottom:8px}small,.small{font-size:12px}.muted{color:var(--muted)}
+  h2,h3,p{margin:0;overflow-wrap:anywhere}.title-row>div,.group-row>div{min-width:0;max-width:100%}select,input{max-width:100%}h2{font-size:20px}h3{font-size:16px;margin-bottom:8px}small,.small{font-size:12px}.muted{color:var(--muted)}
   .sidebar-head h2{font-size:15px}.sidebar-head small{font-weight:400;color:var(--muted)}
   button,input,select,textarea{font:inherit;color:var(--fg);border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 10px;min-width:0}
   button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--accent);background:var(--soft)}button:disabled{opacity:.5;cursor:default}
@@ -455,8 +467,8 @@
   .empty{padding:36px 12px;text-align:center}.empty p{color:var(--muted);margin:8px 0 18px}.empty-row{text-align:center;padding:24px;color:var(--muted)}
   .tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-top:16px;padding-bottom:8px}.tabs button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);font-weight:650}
   .group-list{display:grid;gap:8px}.group-row,.relation-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:6px}.group-row strong,.relation-row strong{overflow-wrap:anywhere}
-  .detail{padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:12px 0}.detail .field{display:grid;gap:4px;flex:1;min-width:120px;font-size:12px}.member-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;max-height:300px;overflow:auto;margin-bottom:12px}.member{display:flex;align-items:center;gap:7px;overflow-wrap:anywhere;font-size:13px}.profile-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0 20px}.relation-row>div{flex:1;min-width:140px}.conflict{color:#b75a48;font-weight:600}.name-button{white-space:normal;overflow-wrap:anywhere;text-align:left;background:transparent;border:0;text-decoration:underline;padding:4px;font-size:12px;font-weight:600}.roster td:nth-child(2){font-size:12px;overflow-wrap:anywhere}.roster{min-width:850px}
+  .detail{padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:12px 0}.detail .field{display:grid;gap:4px;flex:1;min-width:120px;font-size:12px}.member-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;max-height:300px;overflow:auto;margin-bottom:12px}.member{display:flex;align-items:center;gap:7px;overflow-wrap:anywhere;font-size:13px}.profile-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0 20px}.relation-row>div{flex:1;min-width:140px}.conflict{color:var(--danger-text);font-weight:600}.name-button{white-space:normal;overflow-wrap:anywhere;text-align:left;background:transparent;border:0;text-decoration:underline;padding:4px;font-size:12px;font-weight:600}.roster td:nth-child(2){font-size:12px;overflow-wrap:anywhere}.roster{min-width:850px}.roster td:first-child,.roster th:first-child{position:sticky;left:0;background:var(--surface);z-index:1;box-shadow:1px 0 var(--line)}.roster th:first-child{background:var(--soft);z-index:3;top:0}.roster td:nth-child(2){overflow-wrap:anywhere}.profile-fields .field,.detail .field{min-width:0;max-width:100%}
   .notice{background:var(--soft);padding:10px;border-left:3px solid var(--accent);margin-bottom:12px}.confirm-panel{display:grid;gap:12px;margin:12px 0;padding:14px;border:1px solid #b75a48;border-radius:8px;background:var(--surface)}.confirm-panel p{font-size:13px}.confirm-panel h3{margin:0}.confirm-panel .field{max-width:320px}.danger{border-color:#b75a48}.danger-fill{background:#a53e32;color:white;border-color:#a53e32;font-weight:600}.danger-fill:hover{background:#8c3026;color:white}.lifecycle-actions{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  @media(max-width:1120px){.workspace{grid-template-columns:1fr}nav{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));max-height:160px;overflow:auto}.search{margin-left:0}.table-wrap{max-height:55vh}}
+  @media(max-width:1120px){ .workspace{grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:5px}.class-item{flex:0 0 115px;overflow:hidden;align-self:stretch}.class-item strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;text-overflow:ellipsis}.sidebar-head{gap:4px}.search{margin-left:0}.table-wrap{max-height:55vh}}
 </style>

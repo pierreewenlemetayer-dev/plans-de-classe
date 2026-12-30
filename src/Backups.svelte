@@ -286,7 +286,7 @@
   .success{border-left-color:#3c835f}
   .backup-list{display:grid;gap:6px}
   .backup-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
-  .backup-row p{margin:0}
+  .backup-row>div{min-width:0;overflow-wrap:anywhere}.backup-row p{margin:0;overflow-wrap:anywhere}.preview-table td{overflow-wrap:anywhere;max-width:280px}
   .compact{padding:5px 8px;font-size:12px}
   details{margin-top:16px}summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:13px;margin-bottom:8px}
   .preview{border:1px solid var(--accent);background:var(--bg);border-radius:8px;padding:14px;margin:14px 0}

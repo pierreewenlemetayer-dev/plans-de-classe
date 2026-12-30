@@ -197,7 +197,7 @@
     {:else if !rooms.length}<p class="muted small">Aucune salle enregistrée.</p>{/if}
     <nav aria-label="Liste des salles">
       {#each rooms as room (room.id)}
-        <button class={['room-link',{active:activeId===room.id}]} aria-current={activeId===room.id?'true':undefined} disabled={pending||loading} onclick={()=>choose(room.id)}>
+        <button class={['room-link',{active:activeId===room.id}]} title={room.name} aria-current={activeId===room.id?'true':undefined} disabled={pending||loading} onclick={()=>choose(room.id)}>
           <strong>{room.name}</strong><span>{capacity(room.layout)} place{capacity(room.layout)===1?'':'s'} disponible{capacity(room.layout)===1?'':'s'}</span>
         </button>
       {/each}
@@ -262,7 +262,7 @@
           <p class="muted small">Glisse le mobilier pour le déplacer. Maj ou Ctrl/Cmd + clic pour sélectionner plusieurs éléments.</p>
         </div>
         <aside class="inspector">
-          <div class="sidebar-title"><h3>{selected.length?selected.length===1?kinds[selected[0].kind]:selected.length+' éléments':'Sélection'}</h3>{#if selected.length}<button class="compact" disabled={pending} onclick={()=>ids=[]}>×</button>{/if}</div>
+          <div class="sidebar-title"><h3>{selected.length?selected.length===1?kinds[selected[0].kind]:selected.length+' éléments':'Sélection'}</h3>{#if selected.length}<button class="compact" disabled={pending} aria-label="Désélectionner le mobilier" onclick={()=>ids=[]}>×</button>{/if}</div>
           {#if !selected.length}<p class="small muted">Sélectionne un élément dans le plan.</p>
           {:else}
             <div class="inspector-tools"><button disabled={pending} onclick={rotate}>↻ Tourner</button><button disabled={pending} onclick={duplicate}>Dupliquer</button><button class="danger" disabled={pending} onclick={remove}>Supprimer</button></div>
@@ -290,7 +290,7 @@
 <style>
   .workspace{display:grid;grid-template-columns:190px minmax(0,1fr);gap:16px;margin-top:12px;align-items:start}
   .sidebar,.content,.inspector{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
-  h2,h3,p{margin:0}h2{font-size:20px}h3{font-size:15px}.small{font-size:12px}.muted{color:var(--muted)}
+  h2,h3,p{margin:0;overflow-wrap:anywhere}.title-row>div{min-width:0;max-width:100%}select,input{max-width:100%}h2{font-size:20px}h3{font-size:15px}.small{font-size:12px}.muted{color:var(--muted)}
   .sidebar-title,.title-row,.actions,.tools-group,.dimension-form,.legend,.move-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .sidebar-title,.title-row{justify-content:space-between}.sidebar-title h2{font-size:15px}
   button,input,select{font:inherit;color:var(--fg);border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 10px;min-width:0}
@@ -308,6 +308,6 @@
   .legend{font-size:11px;margin:8px 0}.legend span{display:flex;align-items:center;gap:4px}.swatch{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:3px;border:1px solid #8494a8;font-style:normal;font-weight:700}
   .inspector{padding:12px}.inspector-tools{display:grid;gap:6px;margin:10px 0}.inspector-tools button,.move-tools button{font-size:12px;padding:5px}.move-tools{gap:4px;margin:6px 0}.move-tools span{width:100%}.move-tools button{width:33px}.seat-settings{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}.seat-settings select{width:100%;font-size:12px}.warnings{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}.warnings ul{font-size:12px;padding-left:17px;margin:7px 0;color:var(--fg)}.warnings li{margin-bottom:5px}.ok{margin-top:16px;color:var(--muted)}.feedback{background:var(--soft);padding:10px;border-left:3px solid #b75a48;margin:0 0 12px;overflow-wrap:anywhere}
   @media(max-width:1150px){.workspace{grid-template-columns:165px minmax(0,1fr)}.editor-body{grid-template-columns:minmax(0,1fr) 185px}}
-  @media(max-width:900px){.workspace{grid-template-columns:1fr}.sidebar nav{display:flex;overflow:auto;max-height:100px}.room-link{min-width:110px}.editor-body{grid-template-columns:minmax(0,1fr) 185px}}
+  @media(max-width:900px){.workspace{grid-template-columns:minmax(0,1fr);gap:10px}.sidebar nav{display:flex;overflow-x:auto;padding-bottom:5px}.room-link{flex:0 0 110px;overflow:hidden}.room-link strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;text-overflow:ellipsis}.editor-body{grid-template-columns:minmax(0,1fr) 185px}}
   @media(max-width:680px){.editor-body{grid-template-columns:1fr}}
 </style>

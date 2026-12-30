@@ -16,7 +16,7 @@ function rect(elements:Element[],x:number,y:number,w:number,h:number,fill:string
 function label(elements:Element[],value:string,x:number,y:number,w:number,h:number,max:number,fill=black){
   if(value)elements.push({kind:'text',x,y,w,h,size:Math.min(max,h*.78),value,fill});
 }
-function orientation(layout:Layout,view:View){
+export function orientation(layout:Layout,view:View){
   const board=layout.items.filter(i=>i.kind==='board').sort((a,b)=>a.id-b.id)[0];
   let turn=0;
   if(board){const [w,h]=size(board.kind,board.rotation);

@@ -6,6 +6,14 @@ Vos plans de classe en quelques clics.
 
 Application de bureau pour les enseignants, en développement. Tauri 2, Svelte, TypeScript, Rust et SQLite. Toutes les données pédagogiques restent locales. Aucun compte, serveur ou télémétrie.
 
+## Version 0.14.0 — Ergonomie et prévention des pertes de saisie
+
+La navigation et l’état du stockage restent visibles pendant le défilement. Les listes de classes et de salles deviennent horizontales dans les petites fenêtres ; le tableau des élèves garde la colonne des noms fixe lors du défilement latéral. Les libellés longs restent contenus dans leur rubrique. Les deux thèmes conservent les repères Ardoise.
+
+Le changement de classe, l’abandon d’un nom non enregistré et la fermeture normale de la fenêtre utilisent les gardes de saisie ; la navigation et la fermeture sont bloquées durant un export ou une récupération en cours. L’éditeur de plan se présente automatiquement à l’ouverture pour faciliter le glisser-déposer. Les vues élèves/professeur s’orientent selon le tableau, y compris si celui-ci est latéral, avec la même géométrie que les documents. Le panneau d’export reçoit le focus à l’ouverture et le rend à la commande à la fermeture.
+
+Les tests d’interface simulent les commandes natives et couvrent des fenêtres de 640 × 480 et de 1000 × 700, les deux thèmes, 20 classes, 32 élèves, des noms longs, une salle avec tableau latéral et une demande de fermeture normale. La fermeture native, la boîte de dialogue du système et le rendu WebView doivent encore être confirmés sur de vrais ordinateurs ; une fermeture forcée n’est pas interceptable par ce mécanisme.
+
 ## Version 0.13.0 — Récupération d’urgence
 
 Au démarrage, le logiciel vérifie le schéma, l’intégrité et les références de la base avant d’ouvrir les rubriques ou de migrer les données. Une base absente alors que des sauvegardes existent, vide, illisible ou endommagée mène à un écran de récupération ; aucune création vide ni restauration automatique. Si une autre instance détient le verrou, les droits empêchent l’accès ou la base vient d’une version plus récente, le remplacement est bloqué et l’utilisateur peut réessayer après résolution du problème.
