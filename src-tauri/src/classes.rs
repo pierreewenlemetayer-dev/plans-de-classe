@@ -105,6 +105,12 @@ pub fn list_students(conn: &Connection, class_id: i64) -> StorageResult<Vec<Stud
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+pub fn plan_students(conn:&Connection,id:i64)->StorageResult<Vec<Student>> {
+    let mut stmt=conn.prepare(&format!("{SELECT_STUDENTS} WHERE id IN (SELECT student_id FROM plan_entries WHERE plan_id=?1) ORDER BY id"))?;
+    let rows=stmt.query_map([id],student_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub fn add_students(conn: &mut Connection, class_id: i64, names: Vec<StudentName>) -> StorageResult<()> {
     if names.is_empty() { return Err("Aucun élève à ajouter.".into()); }
     let cleaned = names.into_iter().map(|n| Ok((clean_name(&n.last_name)?,clean_name(&n.first_name)?)))

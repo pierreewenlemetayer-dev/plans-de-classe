@@ -14,3 +14,6 @@ mod lifecycle;
 
 #[path = "../../../src-tauri/src/rooms.rs"]
 mod rooms;
+
+#[path = "../../../src-tauri/src/plans.rs"]
+mod plans;

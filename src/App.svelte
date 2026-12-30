@@ -5,6 +5,7 @@
   import Classes from './Classes.svelte';
   import Backups from './Backups.svelte';
   import Rooms from './Rooms.svelte';
+  import Plans from './Plans.svelte';
 
   const pages = ['Mes classes', 'Mes salles', 'Mes plans de classe'] as const;
   type Page = '' | typeof pages[number] | 'Paramètres';
@@ -82,7 +83,7 @@
       </div>
     </section>
   {:else}
-    <section class={["inner", (page==="Mes classes"||page==="Mes salles")&&"wide",page==="Mes salles"&&"room-page"]}>
+    <section class={["inner", (page==="Mes classes"||page==="Mes salles"||page==="Mes plans de classe")&&"wide",(page==="Mes salles"||page==="Mes plans de classe")&&"room-page"]}>
       <button class="back" onclick={() => navigate('')}>← Accueil</button>
       <h1 bind:this={heading} tabindex="-1">{page}</h1>
       {#if page === 'Paramètres'}
@@ -94,18 +95,18 @@
           </div></div>
           {#if ready}<Backups {report} {registerLeave} onRestore={value=>dark=value} onBusyChange={value=>backupBusy=value}/>{/if}
           <h2>À propos</h2>
-          <p>Version 0.8.0 — version de test</p>
+          <p>Version 0.9.0 — version de test</p>
         </div>
       {:else if page === 'Mes classes'}
         {#if ready}<Classes {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
       {:else if page === 'Mes salles'}
         {#if ready}<Rooms {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
       {:else}
-        <div class="panel"><p>Cette rubrique sera disponible dans une prochaine version.</p></div>
+        {#if ready}<Plans {report} {registerLeave}/>{:else}<div class="panel">Stockage local indisponible.</div>{/if}
       {/if}
     </section>
   {/if}
-  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.8.0</span></footer>
+  <footer><span class={{ error }} role="status">{status}</span><span>Version 0.9.0</span></footer>
 </main>
 <style>
   :global(*){box-sizing:border-box}

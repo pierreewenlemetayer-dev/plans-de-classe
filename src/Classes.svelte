@@ -290,7 +290,7 @@
       {#if lifecycle==='deleteClass'}
         <section class="confirm-panel" aria-label="Confirmation de suppression de la classe">
           <h3>Supprimer définitivement « {selected.name} » ?</h3>
-          <p>Les {roster.length} fiches d’élèves (y compris les élèves retirés), les groupes et les relations de cette classe seront effacés.</p>
+          <p>Les {roster.length} fiches d’élèves (y compris les élèves retirés), les groupes, les relations et les plans de cette classe seront effacés.</p>
           <p>Par précaution, toutes les anciennes sauvegardes internes, même celles des autres classes, seront supprimées et remplacées par une nouvelle copie. Les fichiers exportés et sauvegardes du système ne sont pas modifiés.</p>
           <label class="member"><input type="checkbox" bind:checked={acknowledged} disabled={pending>0}/> Je comprends que cette suppression est irréversible.</label>
           <div class="actions"><button class="danger-fill" disabled={!acknowledged||pending>0} onclick={commitDeletion}>Supprimer définitivement la classe</button><button disabled={pending>0} onclick={cancelLifecycle}>Annuler</button></div>
@@ -396,7 +396,7 @@
           {:else if lifecycle==='deleteStudent'}
             <section class="confirm-panel" aria-label="Confirmation de suppression de l’élève">
               <h3>Supprimer définitivement {studentLabel(profile,roster)} ?</h3>
-              <p>Sa fiche, son appartenance aux groupes et ses relations seront effacées. Pour le retirer temporairement, utilise plutôt « Retirer » dans le tableau.</p>
+              <p>Sa fiche, son appartenance aux groupes, ses relations et ses placements dans les plans seront effacés. Pour le retirer temporairement, utilise plutôt « Retirer » dans le tableau.</p>
               <p>Toutes les anciennes sauvegardes internes seront supprimées et remplacées par une nouvelle copie. Les fichiers exportés et sauvegardes du système ne sont pas modifiés.</p>
               <label class="member"><input type="checkbox" bind:checked={acknowledged} disabled={pending>0}/> Je comprends que cette suppression est irréversible.</label>
               <div class="actions"><button class="danger-fill" disabled={!acknowledged||pending>0} onclick={commitDeletion}>Supprimer définitivement l’élève</button><button disabled={pending>0} onclick={cancelLifecycle}>Annuler</button></div>

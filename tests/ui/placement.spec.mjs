@@ -42,3 +42,23 @@ test('annulation du worker : interface disponible et dernier meilleur plan conse
   });
   expect(result).toEqual({state:'cancelled',timerRan:true,placed:30,distinct:30,notWorse:true,consistent:true});
 });
+
+test('solution locale de secours si la WebView ne peut pas créer de worker',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {makeTemplate}=await import('/src/rooms.ts');
+    const {startPlacement}=await import('/src/placement-client.ts');
+    const Original=window.Worker;
+    window.Worker=class{constructor(){throw new DOMException('Worker indisponible','SecurityError');}};
+    try{
+      const layout=makeTemplate('doubleRows',2,2);
+      const students=Array.from({length:4},(_,i)=>({id:i+1,active:true,sex:'unknown',placement:i===0?'first_required':'free',talk:'ordinary',solo:'free'}));
+      const input={layout,students,relations:[]};
+      const plan=await startPlacement(input,{seed:12,timeMs:10000}).result;
+      let timerRan=false;
+      const job=startPlacement(input,{seed:12,timeMs:10000},()=>{if(!timerRan)setTimeout(()=>{timerRan=true;job.cancel();},0);});
+      const interrupted=await job.result;
+      return {placed:plan.report.placed,feasibility:plan.feasibility,cancelled:interrupted.state,timerRan};
+    }finally{window.Worker=Original;}
+  });
+  expect(result).toEqual({placed:4,feasibility:'satisfied',cancelled:'cancelled',timerRan:true});
+});

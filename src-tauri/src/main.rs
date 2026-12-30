@@ -6,6 +6,7 @@ mod grouping;
 mod backups;
 mod lifecycle;
 mod rooms;
+mod plans;
 use fs2::FileExt;
 use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
@@ -108,6 +109,8 @@ fn save_group(db: State<'_,Db>,class_id:i64,group_id:Option<i64>,name:String,mem
 #[tauri::command]
 fn delete_group(db:State<'_,Db>,class_id:i64,id:i64)->Result<Mutation<()>,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let used:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM plans WHERE group_id=?1)",[id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if used{return Err("Ce groupe contient des plans. Supprime les plans concernés avant de supprimer le groupe.".into());}
     grouping::delete_group(&conn,class_id,id).map_err(|e|e.to_string())?;
     Ok(saved(&db,&conn,()))
 }
@@ -154,6 +157,41 @@ fn permanently_delete_class(db:State<'_,Db>,id:i64)->Result<Mutation<usize>,Stri
 }
 
 #[tauri::command]
+fn list_plans(db:State<'_,Db>)->Result<Vec<plans::Summary>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    plans::list(&conn).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn get_plan(db:State<'_,Db>,id:i64)->Result<plans::Plan,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    plans::get(&conn,id).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn create_plan(db:State<'_,Db>,class_id:i64,group_id:Option<i64>,room_id:i64,source:Option<i64>)->Result<Mutation<plans::Plan>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let plan=plans::create(&mut conn,class_id,group_id,room_id,source).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,plan))
+}
+#[tauri::command]
+fn save_plan(db:State<'_,Db>,id:i64,name:String,entries:Vec<plans::Entry>,settings:plans::Settings,validate:bool,accept_partial:bool)->Result<Mutation<plans::Plan>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let plan=plans::save(&mut conn,id,&name,entries,settings,validate,accept_partial).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,plan))
+}
+#[tauri::command]
+fn refresh_plan(db:State<'_,Db>,id:i64)->Result<Mutation<plans::Plan>,String>{
+    let mut conn=db.connection.lock().map_err(|e|e.to_string())?;
+    let plan=plans::refresh(&mut conn,id).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,plan))
+}
+#[tauri::command]
+fn delete_plan(db:State<'_,Db>,id:i64)->Result<Mutation<()>,String>{
+    let conn=db.connection.lock().map_err(|e|e.to_string())?;
+    plans::delete(&conn,id).map_err(|e|e.to_string())?;
+    Ok(saved(&db,&conn,()))
+}
+
+#[tauri::command]
 fn list_rooms(db:State<'_,Db>)->Result<Vec<rooms::Room>,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
     let history=db.room_history.lock().map_err(|e|e.to_string())?;
@@ -178,6 +216,8 @@ fn save_room(db:State<'_,Db>,id:i64,name:String,layout:rooms::Layout)->Result<Mu
 fn delete_room(db:State<'_,Db>,id:i64)->Result<Mutation<()>,String>{
     let conn=db.connection.lock().map_err(|e|e.to_string())?;
     let mut history=db.room_history.lock().map_err(|e|e.to_string())?;
+    let used:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM plans WHERE room_id=?1)",[id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if used{return Err("Cette salle est utilisée dans des plans. Supprime les plans concernés avant de supprimer la salle.".into());}
     rooms::delete_room(&conn,id).map_err(|e|e.to_string())?;
     history.forget(id);
     Ok(saved(&db,&conn,()))
@@ -284,7 +324,7 @@ fn main() {
             app.manage(Db { _instance_lock:lock, connection: Mutex::new(conn), room_history:Mutex::new(rooms::History::default()), backup_dir, app_dir:dir, pending_restore:Mutex::new(None), next_ticket:AtomicU64::new(1) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
+        .invoke_handler(tauri::generate_handler![read_theme, write_theme, list_classes, create_class, rename_class, list_students, add_students, update_student, list_groups, save_group, delete_group, list_relations, set_relation, delete_relation, transfer_student, permanently_delete_student, permanently_delete_class, list_rooms, create_room, save_room, delete_room, step_room_history, list_plans, get_plan, create_plan, save_plan, refresh_plan, delete_plan, list_backups, export_backup, preview_external_backup, preview_local_backup, cancel_restore, restore_backup])
         .run(tauri::generate_context!())
         .expect("Impossible de lancer Plans de classe");
 }

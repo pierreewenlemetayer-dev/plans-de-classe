@@ -161,7 +161,7 @@ impl History{
         Ok(Room{id,name:old.name,layout:target,can_undo:!t.undo.is_empty(),can_redo:!t.redo.is_empty()})
     }
 }
-fn current_room(conn:&Connection,id:i64)->StorageResult<Room>{
+pub(crate) fn current_room(conn:&Connection,id:i64)->StorageResult<Room>{
     let (name,raw):(String,String)=conn.query_row("SELECT name,layout FROM rooms WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or("Salle introuvable.")?;
     Ok(Room{id,name,layout:decode(&raw)?,can_undo:false,can_redo:false})
 }

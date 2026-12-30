@@ -36,6 +36,7 @@ pub fn permanently_delete(conn:&mut Connection,dir:&Path,target:DeleteTarget)->S
             if tx.execute("DELETE FROM students WHERE id=?1",[id])?!=1{return Err("Élève introuvable.".into());}
         }
         DeleteTarget::Class(id)=>{
+            tx.execute("DELETE FROM plans WHERE class_id=?1",[id])?;
             tx.execute("DELETE FROM class_groups WHERE class_id=?1",[id])?;
             tx.execute("DELETE FROM students WHERE class_id=?1",[id])?;
             if tx.execute("DELETE FROM classes WHERE id=?1",[id])?!=1{return Err("Classe introuvable.".into());}
